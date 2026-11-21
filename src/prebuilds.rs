@@ -1,3 +1,4 @@
+use crate::list_pages;
 use crate::sessions::{id, parsed};
 use crate::{print_json, shown, signed_in, PrebuildCommand, PrebuildTemplateCommand};
 use anyhow::{Context, Result};
@@ -26,20 +27,27 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
             })?)
         }
         PrebuildCommand::List { repository } => {
-            let repository_url: Option<tumpel_api::types::RepositoryUrl> = repository
+            let repository = repository
                 .as_deref()
                 .map(|value| parsed("--repository", value))
                 .transpose()?;
-            print_json(&shown(client.prebuilds_list(repository_url.as_ref()).await, || {
-                repository.as_ref().map_or_else(
-                    || format!("{endpoint}/v1/prebuilds"),
-                    |value| format!("{endpoint}/v1/prebuilds?repository={value}"),
-                )
-            })?)
+            let client = list_pages::client(&client);
+            let rows = list_pages::read(&format!("{endpoint}/v1/prebuilds"), async |after| {
+                client
+                    .prebuilds_list(after, None, None, None, repository.as_ref(), None)
+                    .await
+            })
+            .await?;
+            print_json(&rows)
         }
-        PrebuildCommand::ListLatest => print_json(&shown(client.prebuilds_list_latest().await, || {
-            format!("{endpoint}/v1/prebuilds/latest")
-        })?),
+        PrebuildCommand::ListLatest => {
+            let client = list_pages::client(&client);
+            let rows = list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
+                client.prebuilds_list_latest(after, None, None, None, None).await
+            })
+            .await?;
+            print_json(&rows)
+        }
         PrebuildCommand::Get { prebuild_id } => {
             let prebuild = id("prebuildId", &prebuild_id)?;
             print_json(&shown(client.prebuilds_get(&prebuild).await, || {

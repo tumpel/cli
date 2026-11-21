@@ -661,9 +661,7 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
                 format!("{endpoint}/v1/secret-sets")
             })?)
         }
-        SecretSetCommand::List => print_json(&shown(client.secret_sets_list().await, || {
-            format!("{endpoint}/v1/secret-sets")
-        })?),
+        SecretSetCommand::List => print_json(&crate::list_pages::secret_sets(&client).await?),
         SecretSetCommand::Get { secret_set_id } => {
             let id = entity_id(&secret_set_id, "secret set")?;
             print_json(&shown(client.secret_sets_get(&id).await, || {

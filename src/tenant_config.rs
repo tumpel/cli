@@ -29,7 +29,7 @@ fn held_digest<'a>(file: &'a PersonaFile, endpoint: &str) -> Result<&'a Sha256Di
     })
 }
 
-fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&'a str, &'a DisplayName)> {
+pub(crate) fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&'a str, &'a DisplayName)> {
     Ok(match connector {
         Connector::StaticConnector(connector) => (connector.connector_id.as_str(), &connector.name),
         Connector::OAuthConnector(connector) => (connector.connector_id.as_str(), &connector.name),
@@ -100,6 +100,7 @@ pub fn parse(file: &Path) -> Result<TenantConfig> {
     Ok(config)
 }
 
+#[derive(Default)]
 pub struct Live {
     pub personas: Vec<Persona>,
     pub secret_sets: Vec<SecretSet>,
@@ -109,10 +110,15 @@ pub struct Live {
     pub triggers: Vec<Trigger>,
 }
 
+pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
+    let rows = crate::list_pages::secret_sets(client).await?;
+    serde_json::from_value(Value::Array(rows)).map_err(|_| crate::unrecognised_response(client.baseurl()).into())
+}
+
 pub async fn live(client: &Client) -> Result<Live> {
     Ok(Live {
         personas: crate::answered(client.personas_list().await, || client.baseurl().to_string())?,
-        secret_sets: crate::answered(client.secret_sets_list().await, || client.baseurl().to_string())?,
+        secret_sets: secret_sets(client).await?,
         pins: crate::answered(client.harness_catalog_list_pins().await, || {
             client.baseurl().to_string()
         })?,
@@ -506,7 +512,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .collect()
 }
 
-fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
+pub(crate) fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
     hosts
         .iter()
         .filter_map(|host| {
@@ -527,6 +533,10 @@ fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
 }
 
 pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
+    projected(live, endpoint, true)
+}
+
+pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
     let secret_sets = live
         .secret_sets
         .iter()
@@ -536,6 +546,9 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                 secrets: secret_set
                     .keys
                     .iter()
+                    .filter(|key| {
+                        for_apply || !matches!(key, SecretKey::CredentialFileKey(_) | SecretKey::Unrecognised(_))
+                    })
                     .map(|key| starter_member(secret_set, key, endpoint))
                     .collect::<Result<_>>()?,
             })

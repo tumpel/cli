@@ -1219,3 +1219,82 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
         .collect();
     assert_eq!(limits, [None, None, Some(&json!(600)), None]);
 }
+
+#[tokio::test]
+async fn secret_set_list_reads_legacy_arrays_and_continues_after_an_unknown_member() {
+    let first = json!({
+        "secretSetId": ID, "tenantId": ID, "name": "first", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let second = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "second",
+        "keys": [{ "kind": "FutureMember", "name": "KEY", "updatedAt": 1 }],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let third = json!({
+        "secretSetId": THIRD_ID, "tenantId": ID, "name": "third", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let args = ["secret-set", "list"];
+    let legacy = json!([first]);
+    let output = http(&args, &[("GET /v1/secret-sets HTTP/1.1", &legacy)], 0, false, "").await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), legacy);
+
+    let output = http(
+        &args,
+        &[
+            (
+                "GET /v1/secret-sets HTTP/1.1",
+                &json!({ "items": [first], "nextCursor": "page-2" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-2 HTTP/1.1",
+                &json!({ "items": [second], "nextCursor": "page-3" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-3 HTTP/1.1",
+                &json!({ "items": [third], "nextCursor": null }),
+            ),
+        ],
+        0,
+        true,
+        "",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap(),
+        json!([first, second, third])
+    );
+}
+
+#[tokio::test]
+async fn config_set_finds_a_secret_set_on_a_later_page() {
+    let set = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "target", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let renamed = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "renamed", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let patch = format!("PATCH /v1/secret-sets/{OTHER_ID} HTTP/1.1 {{\"name\":\"renamed\"}}");
+    let output = http(
+        &["config", "set", "/secretSets/target/name", "\"renamed\""],
+        &[
+            (
+                "GET /v1/secret-sets HTTP/1.1",
+                &json!({ "items": [], "nextCursor": "page-2" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-2 HTTP/1.1",
+                &json!({ "items": [set], "nextCursor": null }),
+            ),
+            (&patch, &renamed),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), renamed);
+}

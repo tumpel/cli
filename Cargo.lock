@@ -2140,7 +2140,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
- "tumpel-api",
+ "tumpel-api 0.20.1 (git+https://github.com/tumpel/protocol?tag=v2.0.0-rc.25)",
+ "tumpel-api 0.20.1 (git+https://github.com/tumpel/protocol?tag=v2.0.0-rc.8)",
+]
+
+[[package]]
+name = "tumpel-api"
+version = "0.20.1"
+source = "git+https://github.com/tumpel/protocol?tag=v2.0.0-rc.25#4de4fb59201e26697f1779793b0669b07af74272"
+dependencies = [
+ "chrono",
+ "progenitor-client",
+ "regress",
+ "reqwest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
