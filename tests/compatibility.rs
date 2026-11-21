@@ -1289,3 +1289,106 @@ async fn prebuild_list_keeps_the_repository_filter_when_following_a_cursor() {
     .await;
     assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
 }
+
+#[tokio::test]
+async fn config_set_finds_a_secret_set_on_a_later_page() {
+    let set = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "target", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let renamed = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "renamed", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let patch = format!("PATCH /v1/secret-sets/{OTHER_ID} HTTP/1.1 {{\"name\":\"renamed\"}}");
+    let output = http(
+        &["config", "set", "/secretSets/target/name", "\"renamed\""],
+        &[
+            (
+                "GET /v1/secret-sets HTTP/1.1",
+                &json!({ "items": [], "nextCursor": "page-2" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-2 HTTP/1.1",
+                &json!({ "items": [set], "nextCursor": null }),
+            ),
+            (&patch, &renamed),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), renamed);
+}
+
+#[tokio::test]
+async fn config_get_reads_a_pin_without_fetching_other_resources() {
+    let pins = json!([{"harness": "ClaudeCode", "harnessVersion": "2.1.0", "pinned": true}]);
+    let output = http(
+        &["config", "get", "/harnessPins/ClaudeCode/harnessVersion"],
+        &[("GET /v1/harnesses/pins HTTP/1.1", &pins)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!("2.1.0"));
+}
+
+#[tokio::test]
+async fn config_get_and_set_address_the_same_schedule_trigger_by_name() {
+    let trigger = json!({
+        "triggerId": ID, "tenantId": ID, "principalId": ID, "personaId": ID, "name": "nightly",
+        "model": "test-model", "prompt": "Review yesterday", "createdAt": 1, "updatedAt": 1,
+        "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
+                   "when": {"kind": "At", "at": "2026-12-10T07:00:00Z"},
+                   "state": {"kind": "Paused", "pausedAt": "2026-12-09T18:00:00Z"},
+                   "lastRun": {"kind": "Never"}}
+    });
+    let triggers = json!([trigger]);
+    let read = http(
+        &["config", "get", "/triggers/nightly/source/when/kind"],
+        &[("GET /v1/triggers HTTP/1.1", &triggers)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&read).unwrap(), json!("At"));
+    let mut summary = trigger.clone();
+    summary.as_object_mut().unwrap().remove("prompt");
+    let page = json!({"items": [summary], "nextCursor": null});
+    let prompt = http(
+        &["config", "get", "/triggers/nightly/prompt"],
+        &[
+            ("GET /v1/triggers HTTP/1.1", &page),
+            (&format!("GET /v1/triggers/{ID} HTTP/1.1"), &trigger),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&prompt).unwrap(),
+        json!("Review yesterday")
+    );
+    let mut updated = trigger;
+    updated["prompt"] = json!("Review today");
+    let written = http(
+        &["config", "set", "/triggers/nightly/prompt", "\"Review today\""],
+        &[
+            ("GET /v1/triggers HTTP/1.1", &page),
+            (
+                &format!(r#"PATCH /v1/triggers/{ID} HTTP/1.1 {{"prompt":"Review today"}}"#),
+                &updated,
+            ),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), updated);
+}
