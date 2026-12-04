@@ -1,8 +1,8 @@
 use crate::sessions::{parsed, retention};
 use crate::tenant_config;
 use crate::{
-    answered, print_json, shown, signed_in, HarnessCommand, PersonaCommand, PersonaFields, PersonaFileChange,
-    PersonaPatchFields, SecretMemberCommand, SecretSetCommand,
+    answered, print_json, response, shown, signed_in, ApiResponse, HarnessCommand, PersonaCommand, PersonaFields,
+    PersonaFileChange, PersonaPatchFields, SecretMemberCommand, SecretSetCommand,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
@@ -10,12 +10,12 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, HostLabel, HostLabels, HostLabelsPatch, InlinePersonaFile, InlinePersonaFileSource,
-    PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch,
-    PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate,
-    SecretSetPatch, SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind,
-    StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind,
-    SupervisorUpdateLatestStep, SupervisorUpdatePhase,
+    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostUsage, InlinePersonaFile,
+    InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite, PersonaPatch,
+    PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind,
+    SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText, SecretValue, SecretVariableValue,
+    SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue,
+    SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
 };
 use tumpel_api::Client;
 
@@ -249,6 +249,95 @@ fn secret_set_patch(file: Option<PathBuf>, name: Option<String>) -> Result<Secre
     })
 }
 
+fn admission_budget(budget_mib: i64, percent: i32, negotiated: i32, from_version: i32) -> i64 {
+    if negotiated < from_version {
+        return budget_mib;
+    }
+    budget_mib * (100 + i64::from(percent)) / 100
+}
+
+fn fitting(budget_mib: i64, held_mib: i64, size_mib: i64) -> i64 {
+    (budget_mib - held_mib).max(0) / size_mib
+}
+
+fn pending_percent(percent: i32, negotiated: i32, from_version: i32) -> String {
+    if negotiated < from_version {
+        return format!("; the {percent}% oversubscription applies once the host's supervisor is updated");
+    }
+    String::new()
+}
+
+fn host_capacity(name: &str, usage: &HostUsage, memory_percent: i32, disk_percent: i32, negotiated: i32) -> String {
+    let memory = admission_budget(usage.memory_budget_mib, memory_percent, negotiated, 43);
+    let disk = admission_budget(usage.disk_budget_mib, disk_percent, negotiated, 44);
+    format!(
+        "{name}: memory {} of {memory} MiB admission budget held ({} MiB budget, {memory_percent}% oversubscription{}), about {} more 2 GiB or {} more 4 GiB boxes fit (estimate); disk {} of {disk} MiB admission budget held ({} MiB budget, {disk_percent}% oversubscription{}), {} more 32 GiB box disks fit (reservation estimate)",
+        usage.memory_held_mib,
+        usage.memory_budget_mib,
+        pending_percent(memory_percent, negotiated, 43),
+        fitting(memory, usage.memory_held_mib, 2048),
+        fitting(memory, usage.memory_held_mib, 4096),
+        usage.disk_held_mib,
+        usage.disk_budget_mib,
+        pending_percent(disk_percent, negotiated, 44),
+        fitting(disk, usage.disk_held_mib, 32768),
+    )
+}
+
+fn capacity(host: &Host) -> Option<String> {
+    match host {
+        Host::OnlineHost(host) => Some(host_capacity(
+            &host.name,
+            &host.usage,
+            host.memory_oversubscription_percent,
+            host.disk_oversubscription_percent,
+            host.negotiated_channel_protocol,
+        )),
+        Host::DegradedHost(host) => Some(host_capacity(
+            &host.name,
+            &host.usage,
+            host.memory_oversubscription_percent,
+            host.disk_oversubscription_percent,
+            host.negotiated_channel_protocol,
+        )),
+        Host::OfflineHost(_) | Host::Unrecognised(_) => None,
+    }
+}
+
+pub async fn host_list() -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let listed = response(client.hosts_list().await, || {
+        format!("{}/v1/hosts", credentials.endpoint)
+    })?;
+    let capacities: Vec<String> = match &listed {
+        ApiResponse::Answer(hosts) => hosts.iter().filter_map(capacity).collect(),
+        ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
+    };
+    print_json(&listed.shown()?)?;
+    for line in capacities {
+        eprintln!("{line}");
+    }
+    Ok(())
+}
+
+pub async fn host_patch(
+    host_id: String,
+    name: Option<String>,
+    memory_oversubscription_percent: Option<i32>,
+    disk_oversubscription_percent: Option<i32>,
+) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let id = entity_id(&host_id, "host")?;
+    let body = HostPatch {
+        name: name.map(|name| parsed("--name", &name)).transpose()?,
+        memory_oversubscription_percent,
+        disk_oversubscription_percent,
+    };
+    print_json(&shown(client.hosts_patch(&id, &body).await, || {
+        format!("{}/v1/hosts/{host_id}", credentials.endpoint)
+    })?)
+}
+
 pub async fn host_get(host_id: String) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let id = entity_id(&host_id, "host")?;
@@ -256,6 +345,9 @@ pub async fn host_get(host_id: String) -> Result<()> {
         format!("{}/v1/hosts/{host_id}", credentials.endpoint)
     })?;
     print_json(&host)?;
+    if let Some(line) = capacity(&host) {
+        eprintln!("{line}");
+    }
     let step = match &host {
         tumpel_api::types::Host::OnlineHost(host) => &host.supervisor_update_step,
         tumpel_api::types::Host::DegradedHost(host) => &host.supervisor_update_step,
@@ -538,7 +630,28 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::stdin_value;
+    use super::{host_capacity, stdin_value};
+    use tumpel_api::types::HostUsage;
+
+    #[test]
+    fn host_capacity_raises_memory_from_channel_43_and_disk_from_channel_44() {
+        let usage = HostUsage {
+            load_average: 1.0,
+            memory_available_mib: 34787,
+            memory_budget_mib: 36130,
+            memory_held_mib: 34816,
+            disk_budget_mib: 380_000,
+            disk_held_mib: 360_448,
+        };
+        assert_eq!(
+            host_capacity("tumpel-host", &usage, 25, 100, 43),
+            "tumpel-host: memory 34816 of 45162 MiB admission budget held (36130 MiB budget, 25% oversubscription), about 5 more 2 GiB or 2 more 4 GiB boxes fit (estimate); disk 360448 of 380000 MiB admission budget held (380000 MiB budget, 100% oversubscription; the 100% oversubscription applies once the host's supervisor is updated), 0 more 32 GiB box disks fit (reservation estimate)"
+        );
+        assert_eq!(
+            host_capacity("tumpel-host", &usage, 25, 100, 44),
+            "tumpel-host: memory 34816 of 45162 MiB admission budget held (36130 MiB budget, 25% oversubscription), about 5 more 2 GiB or 2 more 4 GiB boxes fit (estimate); disk 360448 of 760000 MiB admission budget held (380000 MiB budget, 100% oversubscription), 12 more 32 GiB box disks fit (reservation estimate)"
+        );
+    }
 
     #[test]
     fn stdin_value_drops_one_trailing_newline_and_refuses_an_empty_value() {

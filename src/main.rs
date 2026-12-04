@@ -256,11 +256,11 @@ enum HostCommand {
         /// The `enrolmentTokenId` that tumpel host list-tokens prints.
         enrolment_token_id: String,
     },
-    /// List your hosts and whether each is online.
+    /// List your hosts, whether each is online, and the memory and disk each online host can still admit.
     List,
     /// List the box slots, running and warm boxes, load and available memory of each unrevoked host that has connected.
     ListUsage,
-    /// Show one host with its presence and labels.
+    /// Show one host with its presence, labels and the memory and disk it can still admit.
     Get {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
@@ -283,6 +283,21 @@ enum HostCommand {
         /// A label to remove; repeat it for each label.
         #[arg(long)]
         remove: Vec<String>,
+    },
+    /// Rename a host or change how far placement may oversubscribe its memory and disk; prints the host.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "memory_oversubscription_percent", "disk_oversubscription_percent"])))]
+    Patch {
+        /// The `hostId` that tumpel host list prints.
+        host_id: String,
+        /// The name the host is listed under.
+        #[arg(long)]
+        name: Option<String>,
+        /// How far beyond its memory budget placement may reserve memory on the host, in percent (0 to 100).
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..=100))]
+        memory_oversubscription_percent: Option<i32>,
+        /// How far beyond its disk budget placement may reserve box disks on the host, in percent (0 to 300).
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..=300))]
+        disk_oversubscription_percent: Option<i32>,
     },
     /// Revoke a host: its channel closes and it cannot connect again.
     Revoke {
@@ -1672,13 +1687,27 @@ async fn host(command: HostCommand) -> Result<()> {
             eprintln!("revoked {enrolment_token_id}");
             Ok(())
         }
-        HostCommand::List => print_json(&shown(client.hosts_list().await, || format!("{endpoint}/v1/hosts"))?),
+        HostCommand::List => resources::host_list().await,
         HostCommand::ListUsage => print_json(&shown(client.hosts_list_usage().await, || {
             format!("{endpoint}/v1/hosts/usage")
         })?),
         HostCommand::Get { host_id } => resources::host_get(host_id).await,
         HostCommand::SetLabels { host_id, labels } => resources::host_set_labels(host_id, labels).await,
         HostCommand::PatchLabels { host_id, add, remove } => resources::host_patch_labels(host_id, add, remove).await,
+        HostCommand::Patch {
+            host_id,
+            name,
+            memory_oversubscription_percent,
+            disk_oversubscription_percent,
+        } => {
+            resources::host_patch(
+                host_id,
+                name,
+                memory_oversubscription_percent,
+                disk_oversubscription_percent,
+            )
+            .await
+        }
         HostCommand::Revoke { host_id } => {
             let id = host_id
                 .clone()

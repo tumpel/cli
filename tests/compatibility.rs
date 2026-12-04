@@ -191,6 +191,34 @@ async fn host_get_prints_a_future_presence() {
 }
 
 #[tokio::test]
+async fn host_patch_sends_each_flag_alone_and_prints_a_future_presence() {
+    let body = json!({"presence": "FuturePresence", "hostId": ID, "extra": true});
+    for (flag, value, sent) in [
+        ("--name", "tumpel-host", r#"{"name":"tumpel-host"}"#),
+        (
+            "--memory-oversubscription-percent",
+            "0",
+            r#"{"memoryOversubscriptionPercent":0}"#,
+        ),
+        (
+            "--disk-oversubscription-percent",
+            "300",
+            r#"{"diskOversubscriptionPercent":300}"#,
+        ),
+    ] {
+        let stdout = http(
+            &["host", "patch", ID, flag, value],
+            &format!("PATCH /v1/hosts/{ID} HTTP/1.1 {sent}"),
+            &body,
+            0,
+            true,
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+    }
+}
+
+#[tokio::test]
 async fn config_plan_prints_the_description_of_a_future_action() {
     let stdout = http(
         &["config", "plan", "tenant.json"],
