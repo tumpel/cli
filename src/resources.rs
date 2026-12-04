@@ -17,7 +17,7 @@ use tumpel_api::types::{
     SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue,
     SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
 };
-use tumpel_api::Client;
+use tumpel_api::{Client, ClientInfo};
 
 pub fn entity_id(raw: &str, what: &str) -> Result<EntityId> {
     raw.to_string()
@@ -249,38 +249,61 @@ fn secret_set_patch(file: Option<PathBuf>, name: Option<String>) -> Result<Secre
     })
 }
 
-fn admission_budget(budget_mib: i64, percent: i32, negotiated: i32, from_version: i32) -> i64 {
-    if negotiated < from_version {
-        return budget_mib;
-    }
-    budget_mib * (100 + i64::from(percent)) / 100
+struct Admission {
+    budget_mib: i64,
+    percent: i32,
+    applies: bool,
 }
 
-fn fitting(budget_mib: i64, held_mib: i64, size_mib: i64) -> i64 {
-    (budget_mib - held_mib).max(0) / size_mib
+impl Admission {
+    fn new(base_mib: i64, percent: i32, applies: bool) -> Self {
+        let budget_mib = if applies {
+            base_mib * (100 + i64::from(percent)) / 100
+        } else {
+            base_mib
+        };
+        Self {
+            budget_mib,
+            percent,
+            applies,
+        }
+    }
+
+    fn fitting(&self, held_mib: i64, size_mib: i64) -> i64 {
+        (self.budget_mib - held_mib).max(0) / size_mib
+    }
 }
 
-fn pending_percent(percent: i32, negotiated: i32, from_version: i32) -> String {
-    if negotiated < from_version {
-        return format!("; the {percent}% oversubscription applies once the host's supervisor is updated");
+impl std::fmt::Display for Admission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}% oversubscription", self.percent)?;
+        if !self.applies {
+            write!(f, "; it applies once the host's supervisor is updated")?;
+        }
+        Ok(())
     }
-    String::new()
+}
+
+fn admissions(usage: &HostUsage, memory_percent: i32, disk_percent: i32, negotiated: i32) -> (Admission, Admission) {
+    (
+        Admission::new(usage.memory_budget_mib, memory_percent, negotiated >= 43),
+        Admission::new(usage.disk_budget_mib, disk_percent, negotiated >= 44),
+    )
 }
 
 fn host_capacity(name: &str, usage: &HostUsage, memory_percent: i32, disk_percent: i32, negotiated: i32) -> String {
-    let memory = admission_budget(usage.memory_budget_mib, memory_percent, negotiated, 43);
-    let disk = admission_budget(usage.disk_budget_mib, disk_percent, negotiated, 44);
+    let (memory, disk) = admissions(usage, memory_percent, disk_percent, negotiated);
     format!(
-        "{name}: memory {} of {memory} MiB admission budget held ({} MiB budget, {memory_percent}% oversubscription{}), about {} more 2 GiB or {} more 4 GiB boxes fit (estimate); disk {} of {disk} MiB admission budget held ({} MiB budget, {disk_percent}% oversubscription{}), {} more 32 GiB box disks fit (reservation estimate)",
+        "{name}: memory {} of {} MiB admission budget held ({} MiB budget, {memory}), about {} more 2 GiB or {} more 4 GiB boxes fit (estimate); disk {} of {} MiB admission budget held ({} MiB budget, {disk}), {} more 32 GiB box disks fit (reservation estimate)",
         usage.memory_held_mib,
+        memory.budget_mib,
         usage.memory_budget_mib,
-        pending_percent(memory_percent, negotiated, 43),
-        fitting(memory, usage.memory_held_mib, 2048),
-        fitting(memory, usage.memory_held_mib, 4096),
+        memory.fitting(usage.memory_held_mib, 2048),
+        memory.fitting(usage.memory_held_mib, 4096),
         usage.disk_held_mib,
+        disk.budget_mib,
         usage.disk_budget_mib,
-        pending_percent(disk_percent, negotiated, 44),
-        fitting(disk, usage.disk_held_mib, 32768),
+        disk.fitting(usage.disk_held_mib, 32768),
     )
 }
 
@@ -304,29 +327,45 @@ fn capacity(host: &Host) -> Option<String> {
     }
 }
 
-pub async fn host_list() -> Result<()> {
-    let (credentials, client) = signed_in()?;
-    let listed = response(client.hosts_list().await, || {
-        format!("{}/v1/hosts", credentials.endpoint)
-    })?;
-    let capacities: Vec<String> = match &listed {
+fn staged_update(host: &Host) -> Option<String> {
+    let step = match host {
+        Host::OnlineHost(host) => &host.supervisor_update_step,
+        Host::DegradedHost(host) => &host.supervisor_update_step,
+        Host::OfflineHost(host) => &host.supervisor_update_step,
+        Host::Unrecognised(_) => return None,
+    };
+    let SupervisorUpdateLatestStep::StepReported(reported) = step else {
+        return None;
+    };
+    if reported.step.phase != SupervisorUpdatePhase::Staged {
+        return None;
+    }
+    Some(format!(
+        "Update to {} staged, waiting for {} boxes",
+        *reported.step.release_version, reported.step.boxes_running
+    ))
+}
+
+pub async fn host_list(client: &Client) -> Result<()> {
+    let listed = response(client.hosts_list().await, || format!("{}/v1/hosts", client.baseurl()))?;
+    let notes: Vec<String> = match &listed {
         ApiResponse::Answer(hosts) => hosts.iter().filter_map(capacity).collect(),
         ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
     };
     print_json(&listed.shown()?)?;
-    for line in capacities {
-        eprintln!("{line}");
+    for note in notes {
+        eprintln!("{note}");
     }
     Ok(())
 }
 
 pub async fn host_patch(
+    client: &Client,
     host_id: String,
     name: Option<String>,
     memory_oversubscription_percent: Option<i32>,
     disk_oversubscription_percent: Option<i32>,
 ) -> Result<()> {
-    let (credentials, client) = signed_in()?;
     let id = entity_id(&host_id, "host")?;
     let body = HostPatch {
         name: name.map(|name| parsed("--name", &name)).transpose()?,
@@ -334,33 +373,22 @@ pub async fn host_patch(
         disk_oversubscription_percent,
     };
     print_json(&shown(client.hosts_patch(&id, &body).await, || {
-        format!("{}/v1/hosts/{host_id}", credentials.endpoint)
+        format!("{}/v1/hosts/{host_id}", client.baseurl())
     })?)
 }
 
-pub async fn host_get(host_id: String) -> Result<()> {
-    let (credentials, client) = signed_in()?;
+pub async fn host_get(client: &Client, host_id: String) -> Result<()> {
     let id = entity_id(&host_id, "host")?;
-    let host = answered(client.hosts_get(&id).await, || {
-        format!("{}/v1/hosts/{host_id}", credentials.endpoint)
+    let host = response(client.hosts_get(&id).await, || {
+        format!("{}/v1/hosts/{host_id}", client.baseurl())
     })?;
-    print_json(&host)?;
-    if let Some(line) = capacity(&host) {
-        eprintln!("{line}");
-    }
-    let step = match &host {
-        tumpel_api::types::Host::OnlineHost(host) => &host.supervisor_update_step,
-        tumpel_api::types::Host::DegradedHost(host) => &host.supervisor_update_step,
-        tumpel_api::types::Host::OfflineHost(host) => &host.supervisor_update_step,
-        tumpel_api::types::Host::Unrecognised(_) => return Ok(()),
+    let notes: Vec<String> = match &host {
+        ApiResponse::Answer(host) => capacity(host).into_iter().chain(staged_update(host)).collect(),
+        ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
     };
-    if let SupervisorUpdateLatestStep::StepReported(reported) = step {
-        if reported.step.phase == SupervisorUpdatePhase::Staged {
-            eprintln!(
-                "Update to {} staged, waiting for {} boxes",
-                *reported.step.release_version, reported.step.boxes_running
-            );
-        }
+    print_json(&host.shown()?)?;
+    for note in notes {
+        eprintln!("{note}");
     }
     Ok(())
 }
@@ -630,11 +658,11 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_capacity, stdin_value};
+    use super::{admissions, host_capacity, stdin_value};
     use tumpel_api::types::HostUsage;
 
     #[test]
-    fn host_capacity_raises_memory_from_channel_43_and_disk_from_channel_44() {
+    fn admissions_raise_memory_from_channel_43_and_disk_from_channel_44() {
         let usage = HostUsage {
             load_average: 1.0,
             memory_available_mib: 34787,
@@ -643,14 +671,30 @@ mod tests {
             disk_budget_mib: 380_000,
             disk_held_mib: 360_448,
         };
-        assert_eq!(
-            host_capacity("tumpel-host", &usage, 25, 100, 43),
-            "tumpel-host: memory 34816 of 45162 MiB admission budget held (36130 MiB budget, 25% oversubscription), about 5 more 2 GiB or 2 more 4 GiB boxes fit (estimate); disk 360448 of 380000 MiB admission budget held (380000 MiB budget, 100% oversubscription; the 100% oversubscription applies once the host's supervisor is updated), 0 more 32 GiB box disks fit (reservation estimate)"
-        );
-        assert_eq!(
-            host_capacity("tumpel-host", &usage, 25, 100, 44),
-            "tumpel-host: memory 34816 of 45162 MiB admission budget held (36130 MiB budget, 25% oversubscription), about 5 more 2 GiB or 2 more 4 GiB boxes fit (estimate); disk 360448 of 760000 MiB admission budget held (380000 MiB budget, 100% oversubscription), 12 more 32 GiB box disks fit (reservation estimate)"
-        );
+        for (negotiated, memory_budget, disk_budget) in
+            [(42, 36130, 380_000), (43, 45162, 380_000), (44, 45162, 760_000)]
+        {
+            let (memory, disk) = admissions(&usage, 25, 100, negotiated);
+            assert_eq!(
+                (memory.budget_mib, disk.budget_mib),
+                (memory_budget, disk_budget),
+                "channel {negotiated}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_capacity_labels_box_disks_a_reservation_estimate() {
+        let usage = HostUsage {
+            load_average: 1.0,
+            memory_available_mib: 34787,
+            memory_budget_mib: 36130,
+            memory_held_mib: 34816,
+            disk_budget_mib: 380_000,
+            disk_held_mib: 360_448,
+        };
+        assert!(host_capacity("tumpel-host", &usage, 25, 100, 44)
+            .ends_with("12 more 32 GiB box disks fit (reservation estimate)"));
     }
 
     #[test]

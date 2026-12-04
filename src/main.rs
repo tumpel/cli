@@ -1687,11 +1687,11 @@ async fn host(command: HostCommand) -> Result<()> {
             eprintln!("revoked {enrolment_token_id}");
             Ok(())
         }
-        HostCommand::List => resources::host_list().await,
+        HostCommand::List => resources::host_list(&client).await,
         HostCommand::ListUsage => print_json(&shown(client.hosts_list_usage().await, || {
             format!("{endpoint}/v1/hosts/usage")
         })?),
-        HostCommand::Get { host_id } => resources::host_get(host_id).await,
+        HostCommand::Get { host_id } => resources::host_get(&client, host_id).await,
         HostCommand::SetLabels { host_id, labels } => resources::host_set_labels(host_id, labels).await,
         HostCommand::PatchLabels { host_id, add, remove } => resources::host_patch_labels(host_id, add, remove).await,
         HostCommand::Patch {
@@ -1701,6 +1701,7 @@ async fn host(command: HostCommand) -> Result<()> {
             disk_oversubscription_percent,
         } => {
             resources::host_patch(
+                &client,
                 host_id,
                 name,
                 memory_oversubscription_percent,
