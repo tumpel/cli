@@ -1730,7 +1730,7 @@ async fn host(command: HostCommand) -> Result<()> {
             std::io::stdin()
                 .read_line(&mut answer)
                 .context("reading the answer to the remove question from stdin")?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            if !answer.ends_with('\n') || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
                 bail!("host {host_id} was not removed; answer y to remove it");
             }
             answered(client.hosts_remove(&id).await, || {
