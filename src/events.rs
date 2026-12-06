@@ -1,4 +1,4 @@
-use crate::sessions::{id, resolve_session};
+use crate::sessions::resolve_session;
 use crate::{print_json, shown, signed_in, EventsCommand};
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
@@ -29,32 +29,27 @@ pub async fn events(command: EventsCommand) -> Result<()> {
     }
 }
 
-async fn resolved_sessions(client: &Client, endpoint: &str, session_ids: Vec<String>) -> Result<Vec<String>> {
+async fn resolved_sessions(client: &Client, endpoint: &str, session_ids: Vec<String>) -> Result<Vec<EntityId>> {
     let mut resolved = Vec::new();
     for session in session_ids {
-        resolved.push(
-            resolve_session(client, endpoint, "--session-id", &session)
-                .await?
-                .to_string(),
-        );
+        resolved.push(resolve_session(client, endpoint, "--session-id", &session).await?);
     }
     Ok(resolved)
 }
 
-fn server_session(session_ids: &[String]) -> Result<Option<EntityId>> {
-    let mut sessions = session_ids
-        .iter()
-        .map(|session| id("sessionId", session))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(if sessions.len() == 1 { sessions.pop() } else { None })
+fn server_session(session_ids: &[EntityId]) -> Option<&EntityId> {
+    match session_ids {
+        [session] => Some(session),
+        _ => None,
+    }
 }
 
-fn names_session(event: &serde_json::Value, session_ids: &[String]) -> bool {
+fn names_session(event: &serde_json::Value, session_ids: &[EntityId]) -> bool {
     session_ids.is_empty()
         || event
             .get("sessionId")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|session| session_ids.iter().any(|wanted| wanted == session))
+            .is_some_and(|session| session_ids.iter().any(|wanted| wanted.as_str() == session))
 }
 
 fn names_turn(event: &serde_json::Value, turn_id: Option<&str>) -> bool {
@@ -71,16 +66,14 @@ async fn wait(
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     let session_id = resolved_sessions(&client, &endpoint, session_id).await?;
-    let session = server_session(&session_id)?;
+    let session = server_session(&session_id);
     let types = (!event.is_empty()).then_some(event);
     let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
     let mut cursor = after_event_id;
     loop {
         let after = cursor.map(Sequence);
         let page = shown(
-            client
-                .events_list(after.as_ref(), types.as_ref(), session.as_ref(), None)
-                .await,
+            client.events_list(after.as_ref(), types.as_ref(), session, None).await,
             || format!("{endpoint}/v1/events"),
         )?;
         let events = page
@@ -134,16 +127,11 @@ fn follow_url(
 async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_id: Vec<String>) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let session_id = resolved_sessions(&client, &credentials.endpoint, session_id).await?;
-    let session = server_session(&session_id)?;
+    let session = server_session(&session_id);
     let mut cursor = after_event_id;
     loop {
-        let mut request = follow_url(
-            &credentials.endpoint,
-            cursor,
-            event,
-            session.as_deref().map(String::as_str),
-        )?
-        .into_client_request()?;
+        let mut request =
+            follow_url(&credentials.endpoint, cursor, event, session.map(EntityId::as_str))?.into_client_request()?;
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", *credentials.token))
             .context("the stored token is not a valid header value; run tumpel login")?;
         authorization.set_sensitive(true);
@@ -200,7 +188,7 @@ mod tests {
 
     #[test]
     fn a_session_filter_keeps_only_events_of_those_sessions() {
-        let sessions = ["s1".to_string(), "s2".to_string()];
+        let sessions = ["s1", "s2"].map(|session| EntityId::try_from(session).unwrap());
         assert!(names_session(&serde_json::json!({ "sessionId": "s2" }), &sessions));
         assert!(!names_session(&serde_json::json!({ "sessionId": "s3" }), &sessions));
         assert!(!names_session(

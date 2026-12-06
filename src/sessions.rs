@@ -4,6 +4,7 @@ use crate::{
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
@@ -199,7 +200,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             )?)
         }
         SessionCommand::Transcript { session_id, read } => {
-            let session = id("sessionId", &session_id)?;
+            let session = resolve_session(&client, &endpoint, "sessionId", &session_id).await?;
             print_transcript(&client, &endpoint, session, None, read).await
         }
         SessionCommand::List {
@@ -409,10 +410,17 @@ async fn archive(
         )
         .await?
     } else {
-        session_ids
-            .iter()
-            .map(|value| id("sessionId", value))
-            .collect::<Result<Vec<_>>>()?
+        let mut resolved: HashMap<String, EntityId> = HashMap::new();
+        let mut sessions = Vec::new();
+        for value in session_ids {
+            let key = value.to_lowercase();
+            if !resolved.contains_key(&key) {
+                let session = resolve_session(client, endpoint, "sessionId", value).await?;
+                resolved.insert(key.clone(), session);
+            }
+            sessions.push(resolved[&key].clone());
+        }
+        sessions
     };
     let mut archived = Vec::new();
     let mut refused = Vec::new();

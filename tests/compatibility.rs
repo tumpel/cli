@@ -9,7 +9,7 @@ use tokio_tungstenite::tungstenite::Message;
 const ID: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
 
-async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: bool) -> String {
+async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: bool, lines: &str) -> String {
     let credentials = directory.join("env");
     std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
     let output = tokio::time::timeout(
@@ -29,29 +29,39 @@ async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
     let expected = if warns {
-        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n")
+        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n{lines}")
     } else {
-        String::new()
+        lines.to_string()
     };
     assert_eq!(stderr, expected);
     String::from_utf8(output.stdout).unwrap()
 }
 
 async fn http(args: &[&str], request: &str, body: &Value, code: i32, warns: bool) -> String {
-    let body = body.to_string();
-    let response = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let (endpoint, served) = support::serve(vec![response]).await;
+    exchange(args, &[(request, body)], code, warns, "").await
+}
+
+async fn exchange(args: &[&str], answers: &[(&str, &Value)], code: i32, warns: bool, lines: &str) -> String {
+    let responses = answers
+        .iter()
+        .map(|(_, body)| {
+            let body = body.to_string();
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect();
+    let (endpoint, served) = support::serve(responses).await;
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("tenant.json"),
         r#"{"personas":[],"secretSets":[],"harnessPins":[],"hosts":[]}"#,
     )
     .unwrap();
-    let stdout = cli(&endpoint, directory.path(), args, code, warns).await;
-    assert_eq!(served.await.unwrap(), [request]);
+    let stdout = cli(&endpoint, directory.path(), args, code, warns, lines).await;
+    let requests: Vec<&str> = answers.iter().map(|(request, _)| *request).collect();
+    assert_eq!(served.await.unwrap(), requests);
     stdout
 }
 
@@ -73,30 +83,63 @@ async fn session_list_preserves_known_and_future_rows_in_order() {
     ]);
     let mut wire = body.clone();
     wire[0]["extra"] = json!("ignored on a known row");
-    let wire = wire.to_string();
-    let (endpoint, served) = support::serve(vec![format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{wire}",
-        wire.len()
-    )])
+    let stdout = exchange(
+        &["session", "list"],
+        &[("GET /v1/sessions?limit=50 HTTP/1.1", &wire)],
+        0,
+        true,
+        &format!("{ID}\n{OTHER_ID}\n"),
+    )
     .await;
-    let directory = tempfile::tempdir().unwrap();
-    let credentials = directory.path().join("env");
-    std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_tumpel"))
-        .env_clear()
-        .env("TUMPEL_ENDPOINT", &endpoint)
-        .env("TUMPEL_ENV_FILE", credentials)
-        .args(["session", "list"])
-        .output()
-        .await
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n{ID}\n{OTHER_ID}\n")
-    );
-    assert_eq!(served.await.unwrap(), ["GET /v1/sessions?limit=50 HTTP/1.1"]);
-    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), body);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+fn named_session() -> Value {
+    json!({
+        "state": "Idle", "sessionId": OTHER_ID, "name": "wise owl", "tenantId": ID, "principalId": ID,
+        "personaId": ID, "boxId": ID, "hostId": ID, "harness": "Codex", "harnessVersion": "1.0",
+        "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
+        "startedBy": {"kind": "Person", "principalId": ID},
+        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
+        "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": OTHER_ID, "tenantId": ID,
+                     "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
+        "createdAt": 1, "updatedAt": 1
+    })
+}
+
+#[tokio::test]
+async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_session_id() {
+    let stdout = exchange(
+        &["session", "get", "Wise Owl"],
+        &[("GET /v1/sessions/Wise%20Owl HTTP/1.1", &named_session())],
+        0,
+        false,
+        &format!("wise owl ({OTHER_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), named_session());
+}
+
+#[tokio::test]
+async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
+    let trigger = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-status",
+                         "personaId": ID, "model": "test-model", "prompt": "Read", "sessionId": OTHER_ID,
+                         "source": {"kind": "GitHub", "event": "status", "conditions": []},
+                         "createdAt": 1, "updatedAt": 1});
+    let stdout = exchange(
+        &["trigger", "create", "--name", "wake-status", "--source", "GitHub", "--event", "status",
+          "--persona-id", ID, "--model", "test-model", "--prompt", "Read", "--session-id", "wise owl"],
+        &[
+            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            (&format!(r#"POST /v1/triggers HTTP/1.1 {{"model":"test-model","name":"wake-status","personaId":"{ID}","prompt":"Read","sessionId":"{OTHER_ID}","source":{{"conditions":[],"event":"status","kind":"GitHub"}}}}"#), &trigger),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), trigger);
 }
 
 #[tokio::test]
@@ -152,7 +195,7 @@ async fn websocket(connections: Vec<(&'static str, Vec<Message>)>) -> String {
         }
     });
     let directory = tempfile::tempdir().unwrap();
-    let stdout = cli(&endpoint, directory.path(), &["events", "follow"], 3, true).await;
+    let stdout = cli(&endpoint, directory.path(), &["events", "follow"], 3, true, "").await;
     served.await.unwrap();
     stdout
 }
@@ -403,6 +446,7 @@ async fn trigger_create_sends_the_session_id_from_a_file() {
         &["trigger", "create", "--file", "trigger.json"],
         0,
         false,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
