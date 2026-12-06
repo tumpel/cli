@@ -8,8 +8,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 const ID: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
+const THIRD_ID: &str = "00000000-0000-4000-8000-000000000003";
 
-async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: bool) -> String {
+async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: bool, lines: &str) -> String {
     let credentials = directory.join("env");
     std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
     let output = tokio::time::timeout(
@@ -29,29 +30,35 @@ async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
     let expected = if warns {
-        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n")
+        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n{lines}")
     } else {
-        String::new()
+        lines.to_string()
     };
     assert_eq!(stderr, expected);
     String::from_utf8(output.stdout).unwrap()
 }
 
-async fn http(args: &[&str], request: &str, body: &Value, code: i32, warns: bool) -> String {
-    let body = body.to_string();
-    let response = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let (endpoint, served) = support::serve(vec![response]).await;
+async fn http(args: &[&str], answers: &[(&str, &Value)], code: i32, warns: bool, lines: &str) -> String {
+    let responses = answers
+        .iter()
+        .map(|(_, body)| {
+            let body = body.to_string();
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect();
+    let (endpoint, served) = support::serve(responses).await;
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("tenant.json"),
         r#"{"personas":[],"secretSets":[],"harnessPins":[],"hosts":[]}"#,
     )
     .unwrap();
-    let stdout = cli(&endpoint, directory.path(), args, code, warns).await;
-    assert_eq!(served.await.unwrap(), [request]);
+    let stdout = cli(&endpoint, directory.path(), args, code, warns, lines).await;
+    let requests: Vec<&str> = answers.iter().map(|(request, _)| *request).collect();
+    assert_eq!(served.await.unwrap(), requests);
     stdout
 }
 
@@ -75,23 +82,143 @@ async fn session_list_preserves_known_and_future_rows_in_order() {
     wire[0]["extra"] = json!("ignored on a known row");
     let stdout = http(
         &["session", "list"],
-        "GET /v1/sessions?limit=50 HTTP/1.1",
-        &wire,
+        &[("GET /v1/sessions?limit=50 HTTP/1.1", &wire)],
         0,
         true,
+        &format!("{ID}\n{OTHER_ID}\n"),
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+fn named_session() -> Value {
+    json!({
+        "state": "Idle", "sessionId": OTHER_ID, "name": "wise owl", "tenantId": ID, "principalId": ID,
+        "personaId": ID, "boxId": ID, "hostId": ID, "harness": "Codex", "harnessVersion": "1.0",
+        "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
+        "startedBy": {"kind": "Person", "principalId": ID},
+        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
+        "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": OTHER_ID, "tenantId": ID,
+                     "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
+        "createdAt": 1, "updatedAt": 1
+    })
+}
+
+#[tokio::test]
+async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_session_id() {
+    let stdout = http(
+        &["session", "get", "Wise Owl"],
+        &[("GET /v1/sessions/Wise%20Owl HTTP/1.1", &named_session())],
+        0,
+        false,
+        &format!("wise owl ({OTHER_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), named_session());
+}
+
+#[tokio::test]
+async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id() {
+    let mut calm = named_session();
+    calm["sessionId"] = json!(THIRD_ID);
+    calm["lastTurn"]["sessionId"] = json!(THIRD_ID);
+    calm["name"] = json!("calm crow");
+    let archived = |session: &Value| {
+        let mut archived = session.clone();
+        archived["state"] = json!("Archived");
+        archived.as_object_mut().unwrap().remove("name");
+        archived
+    };
+    let stdout = http(
+        &["session", "archive", "wise owl", "calm crow", "Wise Owl"],
+        &[
+            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            ("GET /v1/sessions/calm%20crow HTTP/1.1", &calm),
+            (
+                &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
+                &archived(&named_session()),
+            ),
+            (
+                &format!("POST /v1/sessions/{THIRD_ID}/archive HTTP/1.1"),
+                &archived(&calm),
+            ),
+            (
+                &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
+                &archived(&named_session()),
+            ),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap(),
+        json!([archived(&named_session()), archived(&calm), archived(&named_session())])
+    );
+}
+
+#[tokio::test]
+async fn session_transcript_follow_reads_every_page_by_the_session_id_a_name_resolves_to() {
+    let first = json!({"form": "Raw", "cursor": 1, "finished": false, "sessionState": "Running",
+                       "lines": [{"createdAt": 1, "lineSeq": 1, "sessionId": OTHER_ID, "tenantId": ID, "text": "one", "turnId": ID}]});
+    let second = json!({"form": "Raw", "cursor": 2, "finished": true, "sessionState": "Idle",
+                        "lines": [{"createdAt": 2, "lineSeq": 2, "sessionId": OTHER_ID, "tenantId": ID, "text": "two", "turnId": ID}]});
+    let stdout = http(
+        &["session", "transcript", "wise owl", "--follow"],
+        &[
+            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            (
+                &format!("GET /v1/sessions/{OTHER_ID}/transcript?after=0&compact=false HTTP/1.1"),
+                &first,
+            ),
+            (
+                &format!("GET /v1/sessions/{OTHER_ID}/transcript?after=1&compact=false HTTP/1.1"),
+                &second,
+            ),
+            (&format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"), &named_session()),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(stdout, "one\ntwo\n");
+}
+
+#[tokio::test]
+async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
+    let trigger = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-status",
+                         "personaId": ID, "model": "test-model", "prompt": "Read", "sessionId": OTHER_ID,
+                         "source": {"kind": "GitHub", "event": "status", "conditions": []},
+                         "createdAt": 1, "updatedAt": 1});
+    let stdout = http(
+        &["trigger", "create", "--name", "wake-status", "--source", "GitHub", "--event", "status",
+          "--persona-id", ID, "--model", "test-model", "--prompt", "Read", "--session-id", "wise owl"],
+        &[
+            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            (&format!(r#"POST /v1/triggers HTTP/1.1 {{"model":"test-model","name":"wake-status","personaId":"{ID}","prompt":"Read","sessionId":"{OTHER_ID}","source":{{"conditions":[],"event":"status","kind":"GitHub"}}}}"#), &trigger),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), trigger);
 }
 
 #[tokio::test]
 async fn session_transcript_stops_on_a_future_page_form() {
     let stdout = http(
         &["session", "transcript", ID],
-        &format!("GET /v1/sessions/{ID}/transcript?after=0&compact=false HTTP/1.1"),
-        &json!({"form": "FutureTranscript", "lines": [], "cursor": 0, "finished": true}),
+        &[(
+            &format!("GET /v1/sessions/{ID}/transcript?after=0&compact=false HTTP/1.1"),
+            &json!({"form": "FutureTranscript", "lines": [], "cursor": 0, "finished": true}),
+        )],
         3,
         true,
+        "",
     )
     .await;
     assert!(stdout.is_empty(), "{stdout}");
@@ -102,10 +229,10 @@ async fn events_wait_prints_a_future_event() {
     let event = json!({"event": "FutureEvent", "eventId": 2, "tenantId": ID, "createdAt": 1, "extra": true});
     let stdout = http(
         &["events", "wait", "--timeout-seconds", "2"],
-        "GET /v1/events HTTP/1.1",
-        &json!({"events": [event], "lastEventId": 2}),
+        &[("GET /v1/events HTTP/1.1", &json!({"events": [event], "lastEventId": 2}))],
         0,
         true,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), event);
@@ -137,7 +264,7 @@ async fn websocket(connections: Vec<(&'static str, Vec<Message>)>) -> String {
         }
     });
     let directory = tempfile::tempdir().unwrap();
-    let stdout = cli(&endpoint, directory.path(), &["events", "follow"], 3, true).await;
+    let stdout = cli(&endpoint, directory.path(), &["events", "follow"], 3, true, "").await;
     served.await.unwrap();
     stdout
 }
@@ -194,10 +321,10 @@ async fn host_get_prints_a_future_presence_and_an_older_online_host() {
     for body in [future, older] {
         let stdout = http(
             &["host", "get", ID],
-            &format!("GET /v1/hosts/{ID} HTTP/1.1"),
-            &body,
+            &[(&format!("GET /v1/hosts/{ID} HTTP/1.1"), &body)],
             0,
             true,
+            "",
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
@@ -222,10 +349,10 @@ async fn host_patch_sends_each_flag_alone_and_prints_a_future_presence() {
     ] {
         let stdout = http(
             &["host", "patch", ID, flag, value],
-            &format!("PATCH /v1/hosts/{ID} HTTP/1.1 {sent}"),
-            &body,
+            &[(&format!("PATCH /v1/hosts/{ID} HTTP/1.1 {sent}"), &body)],
             0,
             true,
+            "",
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
@@ -234,16 +361,10 @@ async fn host_patch_sends_each_flag_alone_and_prints_a_future_presence() {
 
 #[tokio::test]
 async fn config_plan_prints_the_description_of_a_future_action() {
-    let stdout = http(
-        &["config", "plan", "tenant.json"],
-        r#"POST /v1/tenant-config/plan HTTP/1.1 {"config":{"harnessPins":[],"hosts":[],"personas":[],"secretSets":[]},"expiryValues":[],"files":[],"secretValues":[]}"#,
-        &json!({"changes": [
+    let stdout = http(&["config", "plan", "tenant.json"], &[(r#"POST /v1/tenant-config/plan HTTP/1.1 {"config":{"harnessPins":[],"hosts":[],"personas":[],"secretSets":[]},"expiryValues":[],"files":[],"secretValues":[]}"#, &json!({"changes": [
             {"action": "Update", "resource": "Persona", "name": "Build", "description": "Update Build"},
             {"action": "FutureAction", "resource": "Persona", "name": "Review", "description": "Migrate Review"}
-        ]}),
-        0,
-        true,
-    )
+        ]}))], 0, true, "")
     .await;
     assert_eq!(stdout, "Update Build\nMigrate Review\n");
 }
@@ -252,12 +373,15 @@ async fn config_plan_prints_the_description_of_a_future_action() {
 async fn config_apply_stops_when_a_live_persona_file_cannot_be_used_for_a_write() {
     let stdout = http(
         &["config", "apply", "tenant.json"],
-        "GET /v1/personas HTTP/1.1",
-        &json!([{"personaId": ID, "tenantId": ID, "secretSetId": ID, "name": "Review", "harness": "Codex",
+        &[(
+            "GET /v1/personas HTTP/1.1",
+            &json!([{"personaId": ID, "tenantId": ID, "secretSetId": ID, "name": "Review", "harness": "Codex",
                  "boxRetention": "Off", "connectorIds": [], "files": [{"kind": "FutureFile", "extra": true}],
                  "tumpelMcp": false, "createdAt": 1, "updatedAt": 1}]),
+        )],
         3,
         true,
+        "",
     )
     .await;
     assert!(stdout.is_empty(), "{stdout}");
@@ -270,10 +394,10 @@ async fn turn_get_prints_a_failed_turn_with_a_future_reason() {
                       "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
     let stdout = http(
         &["turn", "get", ID],
-        &format!("GET /v1/turns/{ID} HTTP/1.1"),
-        &body,
+        &[(&format!("GET /v1/turns/{ID} HTTP/1.1"), &body)],
         0,
         true,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
@@ -288,10 +412,10 @@ async fn subscription_get_prints_a_paused_subscription_with_a_future_reason() {
                       "prompt": "Review", "createdAt": 1, "updatedAt": 1});
     let stdout = http(
         &["subscription", "get", ID],
-        &format!("GET /v1/subscriptions/{ID} HTTP/1.1"),
-        &body,
+        &[(&format!("GET /v1/subscriptions/{ID} HTTP/1.1"), &body)],
         0,
         true,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
@@ -305,10 +429,10 @@ async fn turn_get_prints_a_known_turn_with_an_extra_field_without_the_update_mes
     wire["extra"] = json!(true);
     let stdout = http(
         &["turn", "get", ID],
-        &format!("GET /v1/turns/{ID} HTTP/1.1"),
-        &wire,
+        &[(&format!("GET /v1/turns/{ID} HTTP/1.1"), &wire)],
         0,
         false,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
@@ -326,7 +450,14 @@ async fn trigger_list_prints_known_triggers_around_a_future_event() {
     let mut targeted = trigger(ID, "status");
     targeted["sessionId"] = json!(OTHER_ID);
     let body = json!([targeted, trigger(OTHER_ID, "future_event"), trigger(ID, "push")]);
-    let stdout = http(&["trigger", "list"], "GET /v1/triggers HTTP/1.1", &body, 0, true).await;
+    let stdout = http(
+        &["trigger", "list"],
+        &[("GET /v1/triggers HTTP/1.1", &body)],
+        0,
+        true,
+        "",
+    )
+    .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
 }
 
@@ -341,7 +472,14 @@ async fn trigger_list_prints_check_suite_and_pull_request_review_triggers_withou
                "createdAt": 1, "updatedAt": 1})
     };
     let body = json!([trigger("check_suite"), trigger("pull_request_review")]);
-    let stdout = http(&["trigger", "list"], "GET /v1/triggers HTTP/1.1", &body, 0, false).await;
+    let stdout = http(
+        &["trigger", "list"],
+        &[("GET /v1/triggers HTTP/1.1", &body)],
+        0,
+        false,
+        "",
+    )
+    .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
 }
 
@@ -351,14 +489,8 @@ async fn trigger_create_sends_the_session_id_and_prints_the_echoed_target() {
                       "personaId": ID, "model": "test-model", "prompt": "Read {{sha}}", "sessionId": OTHER_ID,
                       "source": {"kind": "GitHub", "event": "status", "conditions": []},
                       "createdAt": 1, "updatedAt": 1});
-    let stdout = http(
-        &["trigger", "create", "--name", "wake-status", "--source", "GitHub", "--event", "status",
-          "--persona-id", ID, "--model", "test-model", "--prompt", "Read {{sha}}", "--session-id", OTHER_ID],
-        &format!(r#"POST /v1/triggers HTTP/1.1 {{"model":"test-model","name":"wake-status","personaId":"{ID}","prompt":"Read {{{{sha}}}}","sessionId":"{OTHER_ID}","source":{{"conditions":[],"event":"status","kind":"GitHub"}}}}"#),
-        &body,
-        0,
-        false,
-    )
+    let stdout = http(&["trigger", "create", "--name", "wake-status", "--source", "GitHub", "--event", "status",
+          "--persona-id", ID, "--model", "test-model", "--prompt", "Read {{sha}}", "--session-id", OTHER_ID], &[(&format!(r#"POST /v1/triggers HTTP/1.1 {{"model":"test-model","name":"wake-status","personaId":"{ID}","prompt":"Read {{{{sha}}}}","sessionId":"{OTHER_ID}","source":{{"conditions":[],"event":"status","kind":"GitHub"}}}}"#), &body)], 0, false, "")
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
 }
@@ -388,6 +520,7 @@ async fn trigger_create_sends_the_session_id_from_a_file() {
         &["trigger", "create", "--file", "trigger.json"],
         0,
         false,
+        "",
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);

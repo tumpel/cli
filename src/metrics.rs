@@ -1,4 +1,4 @@
-use crate::sessions::{id, parsed};
+use crate::sessions::{parsed, resolve_session};
 use crate::{print_json, shown, signed_in, MetricWindowArgs, MetricsCommand};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
@@ -78,10 +78,10 @@ pub async fn metrics(command: MetricsCommand) -> Result<()> {
             let name: MetricName = parsed("metric", &metric)?;
             let window = window(&args)?;
             let cursor = cursor.as_deref().map(|value| parsed("--cursor", value)).transpose()?;
-            let session = session_id
-                .as_deref()
-                .map(|value| id("--session-id", value))
-                .transpose()?;
+            let session = match session_id {
+                Some(value) => Some(resolve_session(&client, &endpoint, "--session-id", &value).await?),
+                None => None,
+            };
             print_json(&shown(
                 client
                     .metrics_turns(

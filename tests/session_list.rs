@@ -52,7 +52,14 @@ async fn session_list_pages_through_every_session_fifty_at_a_time() {
     .await
     .expect("CLI scenario timed out")
     .unwrap();
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        (1..=120)
+            .map(|number| format!("00000000-0000-4000-8000-{number:012}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    );
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         served.await.unwrap(),
