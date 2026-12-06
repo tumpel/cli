@@ -668,29 +668,35 @@ enum SecretMemberCommand {
     },
 }
 
+#[derive(Args)]
+struct SessionStartArgs {
+    /// The GitHub repository, as `https://github.com/owner/name`.
+    #[arg(long)]
+    repository: String,
+    /// The model the harness uses.
+    #[arg(long)]
+    model: String,
+    /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
+    #[arg(long)]
+    persona_id: String,
+    /// The first prompt.
+    #[arg(long)]
+    prompt: String,
+    /// The HTTPS URL of the tracker item this session works on.
+    #[arg(long, value_name = "URL")]
+    spine_item: Option<String>,
+    /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
+    #[arg(long, value_name = "Off|Warm|Auto")]
+    box_retention: Option<String>,
+    /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
+    #[arg(long = "tag", value_name = "TAG")]
+    tag: Vec<String>,
+}
+
 #[derive(Subcommand)]
 enum SessionCommand {
     /// Start a session with its first prompt on an online host of the tenant.
-    Start {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// The model the harness uses.
-        #[arg(long)]
-        model: String,
-        /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
-        #[arg(long)]
-        persona_id: String,
-        /// The first prompt.
-        #[arg(long)]
-        prompt: String,
-        /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
-        #[arg(long, value_name = "Off|Warm|Auto")]
-        box_retention: Option<String>,
-        /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
-        #[arg(long = "tag", value_name = "TAG")]
-        tag: Vec<String>,
-    },
+    Start(SessionStartArgs),
     /// Start a session from an open GitHub issue; the control plane writes the first prompt from it.
     StartFromIssue {
         /// The owner of the issue's repository, such as `acme`.

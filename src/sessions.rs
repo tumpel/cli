@@ -1,6 +1,6 @@
 use crate::{
-    answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SnapshotCommand,
-    TranscriptArgs, TranscriptCommand, TurnCommand,
+    answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SessionStartArgs,
+    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
@@ -116,26 +116,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
-        SessionCommand::Start {
-            repository,
-            model,
-            persona_id,
-            prompt,
-            box_retention,
-            tag,
-        } => {
-            let body = SessionStart {
-                box_retention: retention(box_retention.as_deref())?,
-                model: parsed("--model", &model)?,
-                persona_id: id("--persona-id", &persona_id)?,
-                prompt: parsed("--prompt", &prompt)?,
-                repository: parsed("--repository", &repository)?,
-                tags: tags("--tag", &tag)?,
-            };
-            print_sessions(&shown(client.sessions_start(&body).await, || {
-                format!("{endpoint}/v1/sessions")
-            })?)
-        }
+        SessionCommand::Start(args) => start(&client, &endpoint, &args).await,
         SessionCommand::StartFromIssue {
             owner,
             name,
@@ -211,6 +192,25 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             trigger,
         } => list(&client, &endpoint, state, host_id, last_turn_before, &tag, trigger).await,
     }
+}
+
+async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Result<()> {
+    let body = SessionStart {
+        box_retention: retention(args.box_retention.as_deref())?,
+        model: parsed("--model", &args.model)?,
+        persona_id: id("--persona-id", &args.persona_id)?,
+        prompt: parsed("--prompt", &args.prompt)?,
+        repository: parsed("--repository", &args.repository)?,
+        spine_item: args
+            .spine_item
+            .as_deref()
+            .map(|value| parsed("--spine-item", value))
+            .transpose()?,
+        tags: tags("--tag", &args.tag)?,
+    };
+    print_sessions(&shown(client.sessions_start(&body).await, || {
+        format!("{endpoint}/v1/sessions")
+    })?)
 }
 
 async fn list(
