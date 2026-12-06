@@ -304,6 +304,11 @@ enum HostCommand {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
     },
+    /// Remove a host: it is revoked, then deleted with its tokens, usage and labels, so it leaves the host list.
+    Remove {
+        /// The `hostId` that tumpel host list prints.
+        host_id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1717,6 +1722,14 @@ async fn host(command: HostCommand) -> Result<()> {
             print_json(&shown(client.hosts_revoke(&id).await, || {
                 format!("{endpoint}/v1/hosts/{host_id}/revoke")
             })?)
+        }
+        HostCommand::Remove { host_id } => {
+            let id = sessions::id("hostId", &host_id)?;
+            answered(client.hosts_remove(&id).await, || {
+                format!("{endpoint}/v1/hosts/{host_id}")
+            })?;
+            eprintln!("removed host {host_id}");
+            Ok(())
         }
     }
 }
