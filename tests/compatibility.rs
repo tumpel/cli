@@ -73,15 +73,30 @@ async fn session_list_preserves_known_and_future_rows_in_order() {
     ]);
     let mut wire = body.clone();
     wire[0]["extra"] = json!("ignored on a known row");
-    let stdout = http(
-        &["session", "list"],
-        "GET /v1/sessions?limit=50 HTTP/1.1",
-        &wire,
-        0,
-        true,
-    )
+    let wire = wire.to_string();
+    let (endpoint, served) = support::serve(vec![format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{wire}",
+        wire.len()
+    )])
     .await;
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+    let directory = tempfile::tempdir().unwrap();
+    let credentials = directory.path().join("env");
+    std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tumpel"))
+        .env_clear()
+        .env("TUMPEL_ENDPOINT", &endpoint)
+        .env("TUMPEL_ENV_FILE", credentials)
+        .args(["session", "list"])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!("the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {endpoint}/v1/releases/install.sh | sh\n{ID}\n{OTHER_ID}\n")
+    );
+    assert_eq!(served.await.unwrap(), ["GET /v1/sessions?limit=50 HTTP/1.1"]);
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), body);
 }
 
 #[tokio::test]

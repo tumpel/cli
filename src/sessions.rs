@@ -40,6 +40,35 @@ pub(crate) fn tags(flag: &str, values: &[String]) -> Result<Vec<SessionTag>> {
     values.iter().map(|value| parsed(flag, value)).collect()
 }
 
+pub(crate) async fn resolve_session(client: &Client, endpoint: &str, flag: &str, value: &str) -> Result<EntityId> {
+    let reference = id(flag, value)?;
+    if !value.contains(' ') {
+        return Ok(reference);
+    }
+    let session = answered(client.sessions_get(&reference).await, || {
+        format!("{endpoint}/v1/sessions/{value}")
+    })?;
+    Ok(session_parts(&session, endpoint)?.0.clone())
+}
+
+fn print_sessions(json: &serde_json::Value) -> Result<()> {
+    print_json(json)?;
+    let sessions = match json {
+        serde_json::Value::Array(rows) => rows.as_slice(),
+        session => std::slice::from_ref(session),
+    };
+    for session in sessions {
+        let Some(session_id) = session.get("sessionId").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        match session.get("name").and_then(serde_json::Value::as_str) {
+            Some(name) => eprintln!("{name} ({session_id})"),
+            None => eprintln!("{session_id}"),
+        }
+    }
+    Ok(())
+}
+
 fn session_parts<'a>(
     session: &'a Session,
     endpoint: &str,
@@ -102,7 +131,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 repository: parsed("--repository", &repository)?,
                 tags: tags("--tag", &tag)?,
             };
-            print_json(&shown(client.sessions_start(&body).await, || {
+            print_sessions(&shown(client.sessions_start(&body).await, || {
                 format!("{endpoint}/v1/sessions")
             })?)
         }
@@ -124,13 +153,13 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 name: parsed("--name", &name)?,
                 tags: tags("--tag", &tag)?,
             };
-            print_json(&shown(client.sessions_start_from_issue(&body).await, || {
+            print_sessions(&shown(client.sessions_start_from_issue(&body).await, || {
                 format!("{endpoint}/v1/sessions/from-issue")
             })?)
         }
         SessionCommand::Get { session_id } => {
             let session = id("sessionId", &session_id)?;
-            print_json(&shown(client.sessions_get(&session).await, || {
+            print_sessions(&shown(client.sessions_get(&session).await, || {
                 format!("{endpoint}/v1/sessions/{session_id}")
             })?)
         }
@@ -228,7 +257,7 @@ async fn list(
         },
     )
     .await?;
-    print_json(&sessions)
+    print_sessions(&serde_json::Value::from(sessions))
 }
 
 async fn paged<T>(

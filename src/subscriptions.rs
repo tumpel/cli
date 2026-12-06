@@ -1,4 +1,4 @@
-use crate::sessions::{id, parsed, tags};
+use crate::sessions::{id, parsed, resolve_session, tags};
 use crate::{answered, print_json, shown, signed_in, SubscriptionCommand};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
@@ -25,12 +25,15 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
                 expires_at: parsed::<DateTime<FixedOffset>>("--expires-at", &expires_at)?,
                 goal: parsed("--goal", &goal)?,
                 prompt: parsed("--prompt", &prompt)?,
-                session_id: id("--session-id", &session_id)?,
+                session_id: resolve_session(&client, &credentials.endpoint, "--session-id", &session_id).await?,
             };
             print_json(&shown(client.subscriptions_create(&body).await, || url)?)
         }
         SubscriptionCommand::List { session_id, state } => {
-            let session = session_id.map(|value| id("--session-id", &value)).transpose()?;
+            let session = match session_id {
+                Some(value) => Some(resolve_session(&client, &credentials.endpoint, "--session-id", &value).await?),
+                None => None,
+            };
             let state = state
                 .map(|value| parsed::<SubscriptionState>("--state", &value))
                 .transpose()?;

@@ -712,12 +712,12 @@ enum SessionCommand {
     },
     /// Show one session with the stops of it that failed, the prebuild layer its files start from or why they start without one, and the image its latest turn boots.
     Get {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Replace every tag of a session; pass none to clear them.
     SetTags {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// The tags, such as team:payments, up to 16.
         tags: Vec<String>,
@@ -725,7 +725,7 @@ enum SessionCommand {
     /// Add and remove tags of a session; every other tag stays.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["add", "remove"])))]
     PatchTags {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// A tag to add, such as team:payments; repeat it for each tag.
         #[arg(long)]
@@ -736,12 +736,12 @@ enum SessionCommand {
     },
     /// List the stops of a session that failed, oldest first.
     StopFailures {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Stop a session: its host snapshots it and frees its box. Refused while a turn runs, unless --cancel-turn is given.
     Stop {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// End the running turn at once: it fails Cancelled, and the host snapshots and frees the box.
         #[arg(long)]
@@ -749,7 +749,7 @@ enum SessionCommand {
     },
     /// Archive idle, stopped or failed sessions: discard an idle session's box, delete its snapshots, keep its transcript and refuse later sends.
     Archive {
-        /// The sessionIds tumpel session list prints; give several to archive each of them.
+        /// The sessionIds or names tumpel session list prints; give several to archive each of them.
         #[arg(required_unless_present_any = ["state", "last_turn_before"], conflicts_with_all = ["state", "last_turn_before"])]
         session_ids: Vec<String>,
         /// Archive every session in this state: Idle, Stopped or Failed.
@@ -761,17 +761,17 @@ enum SessionCommand {
     },
     /// Delete an idle, stopped, failed or archived session and everything stored for it: its turns, transcript and snapshots.
     Delete {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// List the credential handovers of a session, oldest first: variable names, never values.
     Handovers {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Print what the harness wrote in every turn of a session, oldest first, one JSONL line per line.
     Transcript {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         #[command(flatten)]
         read: TranscriptArgs,
@@ -892,7 +892,7 @@ struct TriggerFields {
     /// A file holding the prompt.
     #[arg(long)]
     prompt_file: Option<PathBuf>,
-    /// The `sessionId` each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
+    /// The `sessionId` or name of the session each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
     #[arg(long)]
     session_id: Option<String>,
 }
@@ -907,7 +907,7 @@ enum EventsCommand {
         /// Keep events of this type, such as `TurnCompleted`; repeat it for several types.
         #[arg(long)]
         event: Vec<tumpel_api::types::TenantEventType>,
-        /// Keep events of this session, by the sessionId tumpel session list prints; repeat it for several sessions.
+        /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
         session_id: Vec<String>,
         /// Keep events of this turn, by the turnId tumpel turn send prints.
@@ -925,7 +925,7 @@ enum EventsCommand {
         /// Keep events of this type, such as `SessionIdle`; repeat it for several types.
         #[arg(long)]
         event: Vec<tumpel_api::types::TenantEventType>,
-        /// Keep events of this session, by the sessionId tumpel session list prints; repeat it for several sessions.
+        /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
         session_id: Vec<String>,
     },
@@ -935,7 +935,7 @@ enum EventsCommand {
 enum SubscriptionCommand {
     /// Create an Active subscription: each listed event of a crew session, one that carries every crew tag, sends the session a turn with the plan and the goal.
     Create {
-        /// The sessionId tumpel session list prints; its harness must take a goal.
+        /// The sessionId or name tumpel session list prints; its harness must take a goal.
         #[arg(long)]
         session_id: String,
         /// The plan, sent at the top of every turn.
@@ -997,7 +997,7 @@ enum SubscriptionCommand {
 enum TurnCommand {
     /// Send a session its next prompt; while another turn of it runs, the new turn waits and starts when the turns before it end.
     Send {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// The prompt.
         #[arg(long)]
@@ -1013,7 +1013,7 @@ enum TurnCommand {
     },
     /// List a session's turns, oldest first.
     List {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Cancel a turn that waits behind another turn of its session: it fails Cancelled, and the turns behind it keep their order.
@@ -1075,7 +1075,7 @@ struct TranscriptArgs {
 enum SnapshotCommand {
     /// List a session's snapshots in order, each stored or failed with its reason.
     List {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Show one snapshot: its stored size, or why it was not stored.
@@ -1124,7 +1124,7 @@ enum MetricsCommand {
         metric: String,
         #[command(flatten)]
         window: MetricWindowArgs,
-        /// Keep the points of this sessionId alone.
+        /// Keep the points of this session alone, by its sessionId or name.
         #[arg(long)]
         session_id: Option<String>,
         /// The cursor the previous page printed.

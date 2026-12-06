@@ -1,5 +1,5 @@
 use crate::resources::read_json;
-use crate::sessions::{id, parsed};
+use crate::sessions::{id, parsed, resolve_session};
 use crate::{answered, print_json, shown, signed_in, TriggerCommand, TriggerFields};
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
@@ -80,7 +80,10 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
             })?)
         }
         TriggerCommand::Create { file, fields } => {
-            let body = trigger_create(file, fields)?;
+            let mut body = trigger_create(file, fields)?;
+            if let Some(session) = &body.session_id {
+                body.session_id = Some(resolve_session(&client, &credentials.endpoint, "--session-id", session).await?);
+            }
             print_json(&shown(client.triggers_create(&body).await, || url)?)
         }
         TriggerCommand::Update {

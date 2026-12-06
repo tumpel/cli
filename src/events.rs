@@ -1,4 +1,4 @@
-use crate::sessions::id;
+use crate::sessions::{id, resolve_session};
 use crate::{print_json, shown, signed_in, EventsCommand};
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
@@ -7,7 +7,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tumpel_api::types::{EntityId, Sequence, TenantEventType};
-use tumpel_api::{types::TenantEvent, ContainsUnrecognised};
+use tumpel_api::{types::TenantEvent, Client, ContainsUnrecognised};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RECONNECT_AFTER: Duration = Duration::from_secs(1);
@@ -25,8 +25,20 @@ pub async fn events(command: EventsCommand) -> Result<()> {
             after_event_id,
             event,
             session_id,
-        } => follow(after_event_id, &event, &session_id).await,
+        } => follow(after_event_id, &event, session_id).await,
     }
+}
+
+async fn resolved_sessions(client: &Client, endpoint: &str, session_ids: Vec<String>) -> Result<Vec<String>> {
+    let mut resolved = Vec::new();
+    for session in session_ids {
+        resolved.push(
+            resolve_session(client, endpoint, "--session-id", &session)
+                .await?
+                .to_string(),
+        );
+    }
+    Ok(resolved)
 }
 
 fn server_session(session_ids: &[String]) -> Result<Option<EntityId>> {
@@ -58,6 +70,7 @@ async fn wait(
 ) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
+    let session_id = resolved_sessions(&client, &endpoint, session_id).await?;
     let session = server_session(&session_id)?;
     let types = (!event.is_empty()).then_some(event);
     let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
@@ -118,9 +131,10 @@ fn follow_url(
     Ok(url.into())
 }
 
-async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_id: &[String]) -> Result<()> {
-    let (credentials, _) = signed_in()?;
-    let session = server_session(session_id)?;
+async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_id: Vec<String>) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let session_id = resolved_sessions(&client, &credentials.endpoint, session_id).await?;
+    let session = server_session(&session_id)?;
     let mut cursor = after_event_id;
     loop {
         let mut request = follow_url(
@@ -157,7 +171,7 @@ async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_
                 crate::update_message(&crate::unrecognised_response(&credentials.endpoint));
             }
             cursor = event.get("eventId").and_then(serde_json::Value::as_i64).or(cursor);
-            if names_session(&event, session_id) {
+            if names_session(&event, &session_id) {
                 println!("{text}");
             }
         }

@@ -32,6 +32,23 @@ tumpel whoami
 
 `tumpel --help` lists every command.
 
+## Sessions
+
+Each session has a `sessionId`, a UUID, and a friendly name of two lower-case words joined by one space, such as `wise owl`. The control plane draws the name at random when the session starts. No two sessions of a tenant that are not archived share a name. An archived session loses its name, and a later session may take it. A session without a name shows its `sessionId` in its place.
+
+`tumpel session list`, `tumpel session get` and `tumpel session start` print the session JSON on stdout and, on stderr, one line per session with its name beside its `sessionId`:
+
+```text
+wise owl (b7b0a2d1-e289-4871-bf74-580468420203)
+```
+
+Every command that takes a `sessionId` also takes the name. A name matches without regard to case. Quote it, because it contains a space:
+
+```sh
+tumpel session get "wise owl"
+tumpel turn send "Wise Owl" --prompt "Run the tests"
+```
+
 ## Claude Code plugin
 
 The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
