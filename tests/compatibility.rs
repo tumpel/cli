@@ -8,6 +8,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 const ID: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
+const THIRD_ID: &str = "00000000-0000-4000-8000-000000000003";
 
 async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: bool, lines: &str) -> String {
     let credentials = directory.join("env");
@@ -119,17 +120,32 @@ async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_sessi
 
 #[tokio::test]
 async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id() {
+    let mut calm = named_session();
+    calm["sessionId"] = json!(THIRD_ID);
+    calm["lastTurn"]["sessionId"] = json!(THIRD_ID);
+    calm["name"] = json!("calm crow");
+    let archived = |session: &Value| {
+        let mut archived = session.clone();
+        archived["state"] = json!("Archived");
+        archived.as_object_mut().unwrap().remove("name");
+        archived
+    };
     let stdout = http(
-        &["session", "archive", "wise owl", "Wise Owl"],
+        &["session", "archive", "wise owl", "calm crow", "Wise Owl"],
         &[
             ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            ("GET /v1/sessions/calm%20crow HTTP/1.1", &calm),
             (
                 &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
-                &named_session(),
+                &archived(&named_session()),
+            ),
+            (
+                &format!("POST /v1/sessions/{THIRD_ID}/archive HTTP/1.1"),
+                &archived(&calm),
             ),
             (
                 &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
-                &named_session(),
+                &archived(&named_session()),
             ),
         ],
         0,
@@ -139,7 +155,7 @@ async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id(
     .await;
     assert_eq!(
         serde_json::from_str::<Value>(&stdout).unwrap(),
-        json!([named_session(), named_session()])
+        json!([archived(&named_session()), archived(&calm), archived(&named_session())])
     );
 }
 
