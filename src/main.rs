@@ -304,7 +304,7 @@ enum HostCommand {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
     },
-    /// Remove a host: it is revoked, then deleted with its tokens, usage and labels, so it leaves the host list.
+    /// Remove a host after you confirm: it is revoked, then deleted with its tokens, usage and labels, so it leaves the host list.
     Remove {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
@@ -1724,7 +1724,15 @@ async fn host(command: HostCommand) -> Result<()> {
             })?)
         }
         HostCommand::Remove { host_id } => {
-            let id = sessions::id("hostId", &host_id)?;
+            let id = resources::entity_id(&host_id, "host")?;
+            eprint!("Remove host {host_id}? It is revoked, then deleted with its tokens, usage and labels. [y/N] ");
+            let mut answer = String::new();
+            std::io::stdin()
+                .read_line(&mut answer)
+                .context("reading the answer to the remove question from stdin")?;
+            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                bail!("host {host_id} was not removed; answer y to remove it");
+            }
             answered(client.hosts_remove(&id).await, || {
                 format!("{endpoint}/v1/hosts/{host_id}")
             })?;
