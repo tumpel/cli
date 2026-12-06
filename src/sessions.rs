@@ -413,7 +413,11 @@ async fn archive(
         let mut resolved: HashMap<String, EntityId> = HashMap::new();
         let mut sessions = Vec::new();
         for value in session_ids {
-            let key = value.to_lowercase();
+            let key = if value.contains(' ') {
+                value.to_lowercase()
+            } else {
+                value.clone()
+            };
             if !resolved.contains_key(&key) {
                 let session = resolve_session(client, endpoint, "sessionId", value).await?;
                 resolved.insert(key.clone(), session);
