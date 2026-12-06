@@ -34,6 +34,8 @@ tumpel whoami
 
 ## Sessions
 
+Pass `--spine-item <URL>` to `tumpel session start` to link the session to a tracker item. Use an HTTPS URL of at most 2,048 bytes with no username or password.
+
 Each session has a `sessionId`, a UUID, and a friendly name of two lower-case words joined by one space, such as `wise owl`. The control plane draws the name at random when the session starts. No two sessions of a tenant that are not archived share a name. An archived session loses its name, and a later session may take it. A session without a name shows its `sessionId` in its place.
 
 `tumpel session list`, `tumpel session get` and `tumpel session start` print the session JSON on stdout and, on stderr, one line per session with its name beside its `sessionId`:

@@ -684,6 +684,9 @@ enum SessionCommand {
         /// The first prompt.
         #[arg(long)]
         prompt: String,
+        /// The HTTPS URL of the tracker item this session works on.
+        #[arg(long, value_name = "URL")]
+        spine_item: Option<String>,
         /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
         #[arg(long, value_name = "Off|Warm|Auto")]
         box_retention: Option<String>,

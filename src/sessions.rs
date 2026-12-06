@@ -121,6 +121,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             model,
             persona_id,
             prompt,
+            spine_item,
             box_retention,
             tag,
         } => {
@@ -130,6 +131,10 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 persona_id: id("--persona-id", &persona_id)?,
                 prompt: parsed("--prompt", &prompt)?,
                 repository: parsed("--repository", &repository)?,
+                spine_item: spine_item
+                    .as_deref()
+                    .map(|value| parsed("--spine-item", value))
+                    .transpose()?,
                 tags: tags("--tag", &tag)?,
             };
             print_sessions(&shown(client.sessions_start(&body).await, || {
