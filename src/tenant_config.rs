@@ -781,7 +781,7 @@ mod tests {
         });
         let errors = schema_errors(&document).expect("the schema compiles");
         assert_eq!(errors.len(), 3, "{errors:#?}");
-        for pointer in ["/: ", "/personas/0/name: ", "/secretSets/0/secrets/0: "] {
+        for pointer in ["/: ", "/personas/0: ", "/secretSets/0/secrets/0: "] {
             assert!(
                 errors.iter().any(|error| error.starts_with(pointer)),
                 "no error at {pointer} in {errors:#?}"
