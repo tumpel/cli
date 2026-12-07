@@ -471,7 +471,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .filter_map(|trigger| match &trigger.source {
             TriggerSource::GitHubTriggerSource(source) => Some(Ok((trigger, source))),
             TriggerSource::ConnectorTriggerSource(_) => None,
-            TriggerSource::Unrecognised(_) => Some(Err(crate::unrecognised_response(endpoint).into())),
+            TriggerSource::Unrecognised(_) => Some(Err(anyhow::Error::from(crate::unrecognised_response(endpoint)))),
         })
         .map(|found| {
             let (trigger, source) = found?;
