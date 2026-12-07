@@ -64,10 +64,11 @@ The plugin starts in interactive sessions only.
 
 ## Development
 
+Install [just](https://github.com/casey/just), then run:
+
 ```sh
-npm install
-npm run check
-npm test
+just check
+just test
 ```
 
 ## Licence

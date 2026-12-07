@@ -1,5 +1,5 @@
 {
   "name": "tumpel-cli",
   "onCreateCommand": "cargo fetch --locked",
-  "updateContentCommand": "cargo build --all-targets --locked && cargo clippy --all-targets --locked -- -D warnings"
+  "updateContentCommand": "curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin && just clippy"
 }
