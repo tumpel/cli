@@ -73,7 +73,9 @@ async fn wait(
     loop {
         let after = cursor.map(Sequence);
         let page = shown(
-            client.events_list(after.as_ref(), types.as_ref(), session, None).await,
+            client
+                .events_list(after.as_ref(), types.as_ref(), session, None, None)
+                .await,
             || format!("{endpoint}/v1/events"),
         )?;
         let events = page
