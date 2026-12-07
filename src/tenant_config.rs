@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use tumpel_api::types::{ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind};
-use tumpel_api::types::{ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPlan};
+use tumpel_api::types::{
+    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetName,
+    ConfigPlan,
+};
 use tumpel_api::types::{
     ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
     ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
@@ -13,7 +16,7 @@ use tumpel_api::types::{
     PersonaFilePath, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource,
     SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, Sha256Digest,
     SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind,
-    TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger,
+    TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
 };
 use tumpel_api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 
@@ -83,12 +86,11 @@ pub fn parse(file: &Path) -> Result<TenantConfig> {
             file.display()
         )
     })?;
-    if let Some((index, _)) = config
-        .personas
-        .iter()
-        .enumerate()
-        .find(|(_, persona)| persona.tumpel_mcp.is_none())
-    {
+    if let Some((index, _)) = config.personas.iter().enumerate().find(|(_, persona)| match persona {
+        ConfigPersona::Name(persona) => persona.tumpel_mcp.is_none(),
+        ConfigPersona::Names(persona) => persona.tumpel_mcp.is_none(),
+        ConfigPersona::Unrecognised(_) => false,
+    }) {
         bail!(
             "{} leaves out /personas/{index}/tumpelMcp; set it to true or false before planning or applying the config",
             file.display()
@@ -459,14 +461,20 @@ pub fn starter_path(persona: &str, path: &str) -> String {
     format!("persona-files/{folder}/{path}")
 }
 
-fn starter_triggers(personas: &[Persona], triggers: &[Trigger]) -> Result<Vec<ConfigTrigger>> {
+fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) -> Result<Vec<ConfigTrigger>> {
     let persona_names: HashMap<&str, &DisplayName> = personas
         .iter()
         .map(|persona| (persona.persona_id.as_str(), &persona.name))
         .collect();
     triggers
         .iter()
-        .map(|trigger| {
+        .filter_map(|trigger| match &trigger.source {
+            TriggerSource::GitHubTriggerSource(source) => Some(Ok((trigger, source))),
+            TriggerSource::ConnectorTriggerSource(_) => None,
+            TriggerSource::Unrecognised(_) => Some(Err(crate::unrecognised_response(endpoint).into())),
+        })
+        .map(|found| {
+            let (trigger, source) = found?;
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
                 anyhow!(
                     "trigger {} names persona {}, which tumpel persona list does not show; point it at a persona with tumpel trigger update",
@@ -479,7 +487,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger]) -> Result<Vec<Co
                 name: trigger.name.clone(),
                 persona_name: (*persona_name).clone(),
                 prompt: trigger.prompt.clone(),
-                source: trigger.source.clone(),
+                source: source.clone(),
             })
         })
         .collect()
@@ -532,7 +540,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
         .collect();
     Ok(TenantConfig {
         schema: None,
-        triggers: starter_triggers(&live.personas, &live.triggers)?,
+        triggers: starter_triggers(&live.personas, &live.triggers, endpoint)?,
         personas: live
             .personas
             .iter()
@@ -560,7 +568,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                             })
                     })
                     .collect::<Result<_>>()?;
-                Ok(ConfigPersona {
+                Ok(ConfigPersona::Name(ConfigPersonaWithSecretSetName {
                     box_retention: Some(persona.box_retention.clone()),
                     box_memory_mib: persona.box_memory_mib,
                     box_disk_mib: persona.box_disk_mib,
@@ -583,7 +591,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                     name: persona.name.clone(),
                     secret_set_name: secret_set.name.clone(),
                     tumpel_mcp: Some(persona.tumpel_mcp),
-                })
+                }))
             })
             .collect::<Result<_>>()?,
         secret_sets,
@@ -629,6 +637,8 @@ mod tests {
             "name": "reviewer",
             "harness": "ClaudeCode",
             "secretSetId": "7d0f0b8e-0000-4000-8000-000000000002",
+            "secretSetIds": ["7d0f0b8e-0000-4000-8000-000000000002"],
+            "toolIds": [],
             "boxRetention": "Auto",
             "connectorIds": [],
             "files": [],
@@ -658,8 +668,12 @@ mod tests {
             .expect("a trigger")
         };
 
-        let written = starter_triggers(&personas, &[trigger("7d0f0b8e-0000-4000-8000-000000000001")])
-            .expect("the trigger's persona is live");
+        let written = starter_triggers(
+            &personas,
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000001")],
+            "https://example.test",
+        )
+        .expect("the trigger's persona is live");
         assert_eq!(
             serde_json::to_value(written).expect("config triggers serialize"),
             json!([{
@@ -670,7 +684,12 @@ mod tests {
                 "prompt": "Review {{target_url}}."
             }])
         );
-        assert!(starter_triggers(&personas, &[trigger("7d0f0b8e-0000-4000-8000-000000000005")]).is_err());
+        assert!(starter_triggers(
+            &personas,
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000005")],
+            "https://example.test"
+        )
+        .is_err());
     }
 
     fn config_with_expiry_from_env(name: &str) -> PathBuf {

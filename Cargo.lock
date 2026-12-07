@@ -1942,7 +1942,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -2145,7 +2145,7 @@ dependencies = [
 [[package]]
 name = "tumpel-api"
 version = "0.20.1"
-source = "git+https://github.com/tumpel/protocol?tag=v1.0.0-rc.100#a062183c4689221597d9ef1b8dd6bf70f2167c87"
+source = "git+https://github.com/tumpel/protocol?tag=v1.0.0-rc.114#eba7cbb45dad2297fa0cc98345f45a643d1a06fe"
 dependencies = [
  "chrono",
  "progenitor-client",

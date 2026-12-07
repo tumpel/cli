@@ -818,6 +818,7 @@ enum TriggerCommand {
     },
     /// Create a trigger that runs as you, from a `TriggerCreate` JSON file or from its flags.
     #[command(group(ArgGroup::new("input").required(true).args(["file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["file"])))]
     Create {
         /// The `TriggerCreate` JSON file.
         #[arg(long, conflicts_with = "TriggerFields")]
@@ -863,14 +864,18 @@ enum TriggerCommand {
         /// The `triggerId` that tumpel trigger list prints.
         trigger_id: String,
     },
-    /// Match a stored trigger, or a `TriggerCreate` JSON file before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
-    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file"])))]
+    /// Match a stored trigger, or a `TriggerCreate` JSON file or the create flags before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
+    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["trigger_id", "file"])))]
     Test {
         /// The `triggerId` that tumpel trigger list prints.
+        #[arg(conflicts_with = "TriggerFields")]
         trigger_id: Option<String>,
         /// The `TriggerCreate` JSON file.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "TriggerFields")]
         file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<TriggerFields>,
         /// The webhook payload as JSON, such as one copied from the recent deliveries in your GitHub settings.
         #[arg(long)]
         payload_file: PathBuf,
@@ -880,32 +885,38 @@ enum TriggerCommand {
 #[derive(Args)]
 struct TriggerFields {
     /// The trigger name, unique in the tenant.
-    #[arg(long, required = false, required_unless_present = "file")]
+    #[arg(long, required = false, required_unless_present = "given")]
     name: String,
-    /// Where the events come from: GitHub.
-    #[arg(long, required = false, required_unless_present = "file")]
-    source: String,
-    /// The event type: `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// Where the events come from: GitHub. Leave it out with --connector.
+    #[arg(long, required_unless_present_any = ["given", "connector"], conflicts_with = "connector")]
+    source: Option<String>,
+    /// The `connectorId` whose webhook events it listens to, in place of --source; tumpel connector get shows its event catalog.
+    #[arg(long)]
+    connector: Option<String>,
+    /// The event type: for GitHub `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`; with --connector an event from the connector's catalog, such as `answer.posted`.
+    #[arg(long, required = false, required_unless_present = "given")]
     event: String,
     /// A condition as `<field>=<value>`, such as `action=closed`, the field a dotted path into the payload. Repeat a field to match any of its values; conditions on different fields must all hold. Left out, every event of the type matches.
     #[arg(long = "where", value_name = "FIELD=VALUE")]
     condition: Vec<String>,
-    /// The `personaId` of every session it starts, or with --session-id that session's persona; tumpel persona list prints it.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
+    #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
-    /// The model of every session it starts, or with --session-id that session's model; one the persona's harness runs.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
+    #[arg(long, required = false, required_unless_present = "given")]
     model: String,
     /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`.
-    #[arg(long, required_unless_present_any = ["prompt_file", "file"], conflicts_with = "prompt_file")]
+    #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
     /// A file holding the prompt.
     #[arg(long)]
     prompt_file: Option<PathBuf>,
     /// The `sessionId` or name of the session each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
-    #[arg(long)]
+    #[arg(long, visible_alias = "session")]
     session_id: Option<String>,
+    /// With --connector and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
+    #[arg(long, requires = "connector", conflicts_with = "session_id")]
+    repository: Option<String>,
 }
 
 #[derive(Subcommand)]

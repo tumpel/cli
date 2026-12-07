@@ -110,6 +110,8 @@ async fn persona_create(
         harness: harness(&fields.harness)?,
         name: parsed("--name", &fields.name)?,
         secret_set_id: entity_id(&fields.secret_set_id, "secret set")?,
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp.then_some(true),
     })
 }
@@ -177,7 +179,9 @@ async fn persona_update(client: &Client, url: &str, id: &EntityId, change: Perso
         connector_ids,
         files,
         name: name.map_or(Ok(current.name), |name| parsed("--name", &name))?,
-        secret_set_id: secret_set_id.map_or(Ok(current.secret_set_id), |raw| entity_id(&raw, "secret set"))?,
+        secret_set_id: Some(secret_set_id.map_or(Ok(current.secret_set_id), |raw| entity_id(&raw, "secret set"))?),
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: Some(current.tumpel_mcp),
     })
 }
@@ -193,6 +197,8 @@ fn persona_patch(fields: PersonaPatchFields) -> Result<PersonaPatch> {
             .secret_set_id
             .map(|raw| entity_id(&raw, "secret set"))
             .transpose()?,
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp,
     })
 }
