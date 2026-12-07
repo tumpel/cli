@@ -45,15 +45,11 @@ unimplemented = "deny"
 lto = true
 codegen-units = 1
 
-[profile.dev]
-debug = 0
-
-[profile.test]
-debug = 0
-
 [profile.ci]
 inherits = "release"
 debug = false
 lto = false
 codegen-units = 16
 incremental = false
+debug-assertions = true
+overflow-checks = true

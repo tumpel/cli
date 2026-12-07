@@ -7,8 +7,6 @@
     "node": ">=22"
   },
   "scripts": {
-    "comments:check": "node npm-scripts/comments-check.mjs",
-    "secrets:check": "node npm-scripts/secrets-check.mjs",
     "build:static": "RUSTFLAGS=\"-C target-feature=+crt-static\" cargo build --release --target ${TUMPEL_TARGET:-x86_64-unknown-linux-gnu}"
   }
 }

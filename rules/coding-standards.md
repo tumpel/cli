@@ -7,6 +7,6 @@
 5. Inline machinery with one caller: an interface with one implementation, a wrapper that only delegates, a config nobody sets.
 6. Fix a bug in the shared function every caller uses. Never patch only the call site where it surfaced.
 7. Fix the root cause. Never layer a workaround on an earlier workaround.
-8. Run tools through `just <recipe>`. Add a recipe to the `justfile` when one is missing. Every cargo call uses `--profile ci`, never a debug build.
+8. Run tools through `just <recipe>`. Add a recipe to the `justfile` when one is missing. Every cargo check and test uses `--profile ci`.
 9. Repo utilities are Node `.mjs` scripts in `npm-scripts/`, one job each. Never write Python.
-10. Never commit a token, key or secret. `npm run secrets:check` scans for them.
+10. Never commit a token, key or secret. `just secrets-check` scans for them.
