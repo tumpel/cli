@@ -119,6 +119,52 @@ async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_sessi
 }
 
 #[tokio::test]
+async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_an_update_message() {
+    let waiting = json!({
+        "state": "Queued", "sessionId": ID, "tenantId": ID, "principalId": ID,
+        "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
+        "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
+        "startedBy": {"kind": "Person", "principalId": ID},
+        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
+        "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
+                     "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
+        "createdAt": 1, "updatedAt": 1
+    });
+    let failed = json!({
+        "state": "Queued", "sessionId": OTHER_ID, "tenantId": ID, "principalId": ID,
+        "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
+        "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
+        "startedBy": {"kind": "Person", "principalId": ID},
+        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "lastTurnId": OTHER_ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Failed",
+        "lastTurn": {"state": "Failed", "reason": "PoolExhausted", "detail": "No host can take this box any more.",
+                     "failedAt": "2026-11-24T00:00:00Z", "turnId": OTHER_ID, "sessionId": OTHER_ID, "tenantId": ID,
+                     "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
+        "createdAt": 2, "updatedAt": 2
+    });
+    let stdout = http(
+        &["session", "get", ID],
+        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &waiting)],
+        0,
+        false,
+        &format!("{ID}\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), waiting);
+    let both = json!([waiting, failed]);
+    let stdout = http(
+        &["session", "list", "--state", "Queued"],
+        &[("GET /v1/sessions?limit=50&state=Queued HTTP/1.1", &both)],
+        0,
+        false,
+        &format!("{ID}\n{OTHER_ID}\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), both);
+}
+
+#[tokio::test]
 async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id() {
     let mut calm = named_session();
     calm["sessionId"] = json!(THIRD_ID);

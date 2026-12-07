@@ -789,7 +789,7 @@ enum SessionCommand {
     },
     /// List your sessions.
     List {
-        /// Only sessions in this state: Starting, Idle, Running, Stopping, Stopped or Archived.
+        /// Only sessions in this state: Queued, Starting, Idle, Running, Stopping, Stopped or Archived.
         #[arg(long)]
         state: Option<String>,
         /// Only sessions on this host.
