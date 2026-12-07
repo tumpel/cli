@@ -11,8 +11,8 @@ Always follow `rules/errors.md` and `rules/coding-standards.md`.
 
 ## Commands
 
-- `npm run check` runs every check. `npm run fix` formats.
-- `npm test` runs the Rust tests.
+- `just check` runs every check. `just fix` formats.
+- `just test` runs the Rust tests.
 - Releases are mechanical; never bump the version in `Cargo.toml`, tag or publish by hand. A merge to `main` that changes a shipped file publishes a GitHub pre-release `vX.Y.Z-rc.N`, versioned from the conventional commit types (breaking major, `feat` minor, `fix` and `perf` patch). Only the manual `promote` workflow ships a release candidate as the stable GitHub release `vX.Y.Z`. A rerun releases the same version.
 
 ## Server compatibility

@@ -66,8 +66,8 @@ The plugin starts in interactive sessions only.
 
 ```sh
 npm install
-npm run check
-npm test
+just check
+just test
 ```
 
 ## Licence

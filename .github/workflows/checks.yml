@@ -35,13 +35,17 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3
+        with:
+          just-version: 1.59.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - if: steps.changes.outputs.code == 'false'
         name: Run the comments and secrets checks
-        run: npm run comments:check && npm run secrets:check
+        run: just comments-check secrets-check
 
       - if: steps.changes.outputs.code == 'true'
         name: Install the pinned Rust toolchain
@@ -51,7 +55,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - if: steps.changes.outputs.code == 'true'
-        run: npm run check
+        run: just check
 
       - if: steps.changes.outputs.code == 'true'
-        run: npm test
+        run: just test

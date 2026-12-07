@@ -50,3 +50,10 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+[profile.ci]
+inherits = "release"
+debug = false
+lto = false
+codegen-units = 16
+incremental = false
