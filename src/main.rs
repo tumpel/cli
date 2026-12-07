@@ -7,6 +7,7 @@ mod events;
 mod limits;
 mod members;
 mod metrics;
+mod mistral;
 mod openrouter;
 mod prebuilds;
 mod resources;
@@ -184,6 +185,16 @@ enum Command {
     Openrouter {
         #[command(subcommand)]
         command: OpenrouterCommand,
+    },
+    /// Sign in to Mistral to store a Mistral API key in a secret set, without copying a key.
+    Mistral {
+        #[command(subcommand)]
+        command: MistralCommand,
+    },
+    /// Start a session on a persona that runs Mistral Vibe.
+    Vibe {
+        #[command(subcommand)]
+        command: VibeCommand,
     },
 }
 
@@ -1177,6 +1188,27 @@ enum OpenrouterCommand {
 }
 
 #[derive(Subcommand)]
+enum MistralCommand {
+    /// Start a Mistral sign-in for a secret set (Owner only): prints it with the `signInUrl` to open; once you approve it on Mistral, the control plane stores the key as `MISTRAL_API_KEY` and replaces a pasted one.
+    SignIn {
+        /// The `secretSetId` that tumpel secret-set list prints.
+        #[arg(long)]
+        secret_set_id: String,
+    },
+    /// Show one Mistral sign-in you started and move it forward: `AwaitingSignIn`, `Exchanging`, `Completed` or `Failed` with its reason; the key is never shown.
+    GetSignIn {
+        /// The `mistralSignInId` that tumpel mistral sign-in printed.
+        mistral_sign_in_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum VibeCommand {
+    /// Start a session with its first prompt on a persona that runs Mistral Vibe; takes the flags of tumpel session start.
+    Start(SessionStartArgs),
+}
+
+#[derive(Subcommand)]
 enum ClaudeSetupCommand {
     /// Start a box that runs claude setup-token; read it with get until it shows the sign-in URL.
     Start {
@@ -1525,6 +1557,18 @@ fn signed_in() -> Result<(CliCredentials, Client)> {
 }
 
 const UNRECOGNISED_RESPONSE_EXIT: u8 = 3;
+const USAGE_EXIT: u8 = 2;
+
+#[derive(Debug)]
+struct UsageError(String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
 static UPDATE_MESSAGE_PRINTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
@@ -1879,6 +1923,8 @@ fn main() -> ExitCode {
             Command::PrebuildTemplate { command } => prebuilds::prebuild_template(command).await,
             Command::ClaudeSetup { command } => claude_setups::claude_setup(command).await,
             Command::Openrouter { command } => openrouter::openrouter(command).await,
+            Command::Mistral { command } => mistral::mistral(command).await,
+            Command::Vibe { command } => sessions::vibe(command).await,
             Command::OauthGrant { command } => connections::oauth_grant(command).await,
             Command::Connection { command } => connections::connection(command).await,
         }
@@ -1889,6 +1935,10 @@ fn main() -> ExitCode {
             if let Some(response) = error.downcast_ref::<UnrecognisedResponse>() {
                 update_message(response);
                 return ExitCode::from(UNRECOGNISED_RESPONSE_EXIT);
+            }
+            if let Some(refusal) = error.downcast_ref::<UsageError>() {
+                eprintln!("tumpel: {refusal}");
+                return ExitCode::from(USAGE_EXIT);
             }
             eprintln!("tumpel: {error:#}");
             ExitCode::FAILURE

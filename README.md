@@ -51,6 +51,49 @@ tumpel session get "wise owl"
 tumpel turn send "Wise Owl" --prompt "Run the tests"
 ```
 
+## Mistral Vibe
+
+A persona on the `MistralAgent` harness runs Mistral Vibe. Its secret set must hold `MISTRAL_API_KEY`.
+
+Sign in to Mistral to store the key without copying it. Only an Owner starts a sign-in:
+
+```sh
+tumpel mistral sign-in --secret-set-id <secretSetId>
+```
+
+Open the `signInUrl` it prints and approve the sign-in on Mistral before `expiresAt`. Then read the sign-in until it is `Completed` or `Failed`. Each read moves it forward:
+
+```sh
+tumpel mistral get-sign-in <mistralSignInId>
+```
+
+The control plane stores the key as `MISTRAL_API_KEY` and replaces a key you pasted before. The key is never shown. To paste a key instead, pipe it on stdin:
+
+```sh
+tumpel secret-set set-member api-key <secretSetId> --name MISTRAL_API_KEY --provider Mistral --stdin < mistral-key.txt
+```
+
+Create a persona on that secret set. Add `--tumpel-mcp` so a subscribed session can call tumpel tools:
+
+```sh
+tumpel persona create --name vibe --harness MistralAgent --secret-set-id <secretSetId> --no-connectors --tumpel-mcp
+```
+
+`tumpel vibe start` takes the flags of `tumpel session start`. It reads the persona first and exits with code 2, without starting a session, when the persona does not run Mistral Vibe. The model is `mistral-large-4-0` or `mistral-medium-3.5`:
+
+```sh
+tumpel vibe start --persona-id <personaId> --repository https://github.com/owner/name \
+  --model mistral-medium-3.5 --prompt "Fix the failing test" --tag team:vibe
+```
+
+Give the session a subscription to keep it working through events of its crew:
+
+```sh
+tumpel subscription create --session-id "wise owl" --prompt "Review each pull request the crew opens" \
+  --goal "Every crew pull request is reviewed" --event TurnCompleted --crew-tag team:vibe \
+  --expires-at 2026-12-31T00:00:00Z
+```
+
 ## Claude Code plugin
 
 The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
