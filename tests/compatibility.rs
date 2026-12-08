@@ -234,6 +234,29 @@ async fn session_transcript_follow_reads_every_page_by_the_session_id_a_name_res
 }
 
 #[tokio::test]
+async fn persona_update_keeps_every_secret_set_unless_one_is_passed() {
+    let persona = |name: &str| {
+        json!({"personaId": ID, "tenantId": ID, "name": name, "harness": "Codex",
+               "secretSetId": OTHER_ID, "secretSetIds": [OTHER_ID, THIRD_ID], "toolIds": [],
+               "boxRetention": "Auto", "connectorIds": [], "files": [], "tumpelMcp": false,
+               "createdAt": 1, "updatedAt": 1})
+    };
+    let renamed = persona("renamed");
+    let stdout = http(
+        &["persona", "update", ID, "--name", "renamed"],
+        &[
+            (&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona("reviewer")),
+            (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Auto","connectorIds":[],"files":[],"name":"renamed","tumpelMcp":false}}"#), &renamed),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), renamed);
+}
+
+#[tokio::test]
 async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
     let trigger = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-status",
                          "personaId": ID, "model": "test-model", "prompt": "Read", "sessionId": OTHER_ID,
