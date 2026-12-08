@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use tumpel_api::types::{
-    ConfigFileDigest, ConfigFileWrite, InlineConfigFile, InlineConfigFileSource, InlinePersonaFile,
+    ConfigFileDigest, ConfigFileWrite, ConfigPersona, InlineConfigFile, InlineConfigFileSource, InlinePersonaFile,
     InlinePersonaFileSource, LocalFilePath, PersonaFileContent, PersonaFileLimit, PersonaFilePath, PersonaFileSize,
     PersonaFileUploadRequest, PersonaFileWrite, Sha256Digest, StoredConfigFile, StoredConfigFileSource,
     StoredPersonaFile, StoredPersonaFileSource, TenantConfig,
@@ -60,7 +60,11 @@ pub fn read(config_file: &Path, config: &TenantConfig) -> Result<Vec<LocalFile>>
     let froms: BTreeMap<&str, &LocalFilePath> = config
         .personas
         .iter()
-        .flat_map(|persona| persona.files.iter())
+        .flat_map(|persona| match persona {
+            ConfigPersona::Name(persona) => persona.files.as_slice(),
+            ConfigPersona::Names(persona) => persona.files.as_slice(),
+            ConfigPersona::Unrecognised(_) => &[],
+        })
         .map(|file| (file.from.as_str(), &file.from))
         .collect();
     froms.values().map(|from| read_file(base, from)).collect()

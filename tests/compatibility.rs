@@ -421,7 +421,7 @@ async fn config_apply_stops_when_a_live_persona_file_cannot_be_used_for_a_write(
         &["config", "apply", "tenant.json"],
         &[(
             "GET /v1/personas HTTP/1.1",
-            &json!([{"personaId": ID, "tenantId": ID, "secretSetId": ID, "name": "Review", "harness": "Codex",
+            &json!([{"personaId": ID, "tenantId": ID, "secretSetId": ID, "secretSetIds": [ID], "toolIds": [], "name": "Review", "harness": "Codex",
                  "boxRetention": "Off", "connectorIds": [], "files": [{"kind": "FutureFile", "extra": true}],
                  "tumpelMcp": false, "createdAt": 1, "updatedAt": 1}]),
         )],
@@ -521,6 +521,141 @@ async fn trigger_list_prints_check_suite_and_pull_request_review_triggers_withou
     let stdout = http(
         &["trigger", "list"],
         &[("GET /v1/triggers HTTP/1.1", &body)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn trigger_list_prints_a_repository_trigger_and_a_targeted_and_an_untargeted_connector_trigger() {
+    let trigger = |id: &str, source: Value| {
+        json!({"triggerId": id, "tenantId": ID, "principalId": ID, "name": format!("trigger-{id}"),
+               "personaId": ID, "model": "test-model", "prompt": "Read {{data.answer}}", "source": source,
+               "createdAt": 1, "updatedAt": 1})
+    };
+    let repository = trigger(ID, json!({"kind": "GitHub", "event": "status", "conditions": []}));
+    let mut targeted = trigger(
+        OTHER_ID,
+        json!({"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted",
+               "conditions": [{"field": "data.sessionId", "values": [OTHER_ID]}]}),
+    );
+    targeted["sessionId"] = json!(OTHER_ID);
+    let untargeted = trigger(
+        THIRD_ID,
+        json!({"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted", "conditions": [],
+               "repository": "https://github.com/example/project"}),
+    );
+    let body = json!([repository, targeted, untargeted]);
+    let stdout = http(
+        &["trigger", "list"],
+        &[("GET /v1/triggers HTTP/1.1", &body)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn trigger_create_sends_an_untargeted_connector_trigger_with_its_repository() {
+    let source = json!({"kind": "Connector", "connectorId": THIRD_ID, "event": "scrape.requested",
+                        "conditions": [{"field": "data.kind", "values": ["full"]}],
+                        "repository": "https://github.com/example/project"});
+    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "start-scrape",
+                      "personaId": ID, "model": "test-model", "prompt": "Scrape {{data.url}}", "source": source,
+                      "createdAt": 1, "updatedAt": 1});
+    let request = json!({"model": "test-model", "name": "start-scrape", "personaId": ID,
+                         "prompt": "Scrape {{data.url}}", "source": source});
+    let stdout = http(
+        &[
+            "trigger",
+            "create",
+            "--name",
+            "start-scrape",
+            "--connector",
+            THIRD_ID,
+            "--event",
+            "scrape.requested",
+            "--where",
+            "data.kind=full",
+            "--persona-id",
+            ID,
+            "--model",
+            "test-model",
+            "--prompt",
+            "Scrape {{data.url}}",
+            "--repository",
+            "https://github.com/example/project",
+        ],
+        &[(&format!("POST /v1/triggers HTTP/1.1 {request}"), &body)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn trigger_test_matches_a_connector_trigger_drafted_from_flags_on_the_session_a_name_resolves_to() {
+    let payload = json!({"data": {"sessionId": OTHER_ID, "answer": "yes"}});
+    let payload_file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(payload_file.path(), payload.to_string()).unwrap();
+    let request = json!({"kind": "Draft", "payload": payload, "trigger": {
+        "model": "test-model", "name": "wake-answer", "personaId": ID, "prompt": "Read {{data.answer}}",
+        "sessionId": OTHER_ID,
+        "source": {"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted",
+                   "conditions": [{"field": "data.sessionId", "values": [OTHER_ID]}]}}});
+    let result = json!({"matched": true, "missingFields": [], "prompt": "Read yes",
+                        "conditions": [{"field": "data.sessionId", "values": [OTHER_ID], "actual": [OTHER_ID], "holds": true}]});
+    let stdout = http(
+        &[
+            "trigger",
+            "test",
+            "--name",
+            "wake-answer",
+            "--connector",
+            THIRD_ID,
+            "--event",
+            "answer.posted",
+            "--where",
+            &format!("data.sessionId={OTHER_ID}"),
+            "--persona-id",
+            ID,
+            "--model",
+            "test-model",
+            "--prompt",
+            "Read {{data.answer}}",
+            "--session",
+            "wise owl",
+            "--payload-file",
+            payload_file.path().to_str().unwrap(),
+        ],
+        &[
+            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
+            (&format!("POST /v1/triggers/test HTTP/1.1 {request}"), &result),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), result);
+}
+
+#[tokio::test]
+async fn connector_get_prints_the_webhook_catalog_without_the_update_message() {
+    let body = json!({"auth": "Static", "connectorId": THIRD_ID, "createdAt": 1, "name": "recall",
+                      "status": {"state": "NotConnected"}, "tenantId": ID, "updatedAt": 1,
+                      "url": "https://example.com/mcp",
+                      "webhook": {"state": "Registered", "events": ["answer.posted"], "updatedAt": 2}});
+    let stdout = http(
+        &["connector", "get", THIRD_ID],
+        &[(&format!("GET /v1/connectors/{THIRD_ID} HTTP/1.1"), &body)],
         0,
         false,
         "",
