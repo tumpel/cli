@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use tumpel_api::types::{ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind};
 use tumpel_api::types::{
-    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetName,
+    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetNames,
     ConfigPlan,
 };
 use tumpel_api::types::{
@@ -468,27 +468,26 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .collect();
     triggers
         .iter()
-        .filter_map(|trigger| match &trigger.source {
-            TriggerSource::GitHubTriggerSource(source) => Some(Ok((trigger, source))),
-            TriggerSource::ConnectorTriggerSource(_) => None,
-            TriggerSource::Unrecognised(_) => Some(Err(anyhow::Error::from(crate::unrecognised_response(endpoint)))),
-        })
-        .map(|found| {
-            let (trigger, source) = found?;
+        .filter_map(|trigger| {
+            let source = match &trigger.source {
+                TriggerSource::GitHubTriggerSource(source) => source,
+                TriggerSource::ConnectorTriggerSource(_) => return None,
+                TriggerSource::Unrecognised(_) => return Some(Err(crate::unrecognised_response(endpoint).into())),
+            };
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
                 anyhow!(
                     "trigger {} names persona {}, which tumpel persona list does not show; point it at a persona with tumpel trigger update",
                     *trigger.name,
                     *trigger.persona_id
                 )
-            })?;
-            Ok(ConfigTrigger {
+            });
+            Some(persona_name.map(|persona_name| ConfigTrigger {
                 model: trigger.model.clone(),
                 name: trigger.name.clone(),
                 persona_name: (*persona_name).clone(),
                 prompt: trigger.prompt.clone(),
                 source: source.clone(),
-            })
+            }))
         })
         .collect()
 }
@@ -545,13 +544,19 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
             .personas
             .iter()
             .map(|persona| {
-                let secret_set = set_names.get(persona.secret_set_id.as_str()).ok_or_else(|| {
-                    anyhow!(
-                        "persona {} names secret set {}, which tumpel secret-set list does not show",
-                        *persona.name,
-                        *persona.secret_set_id
-                    )
-                })?;
+                let secret_set_names = persona
+                    .secret_set_ids
+                    .iter()
+                    .map(|id| {
+                        set_names.get(id.as_str()).map(|set| set.name.clone()).ok_or_else(|| {
+                            anyhow!(
+                                "persona {} names secret set {}, which tumpel secret-set list does not show",
+                                *persona.name,
+                                **id
+                            )
+                        })
+                    })
+                    .collect::<Result<_>>()?;
                 let connector_names = persona
                     .connector_ids
                     .iter()
@@ -568,7 +573,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                             })
                     })
                     .collect::<Result<_>>()?;
-                Ok(ConfigPersona::Name(ConfigPersonaWithSecretSetName {
+                Ok(ConfigPersona::Names(ConfigPersonaWithSecretSetNames {
                     box_retention: Some(persona.box_retention.clone()),
                     box_memory_mib: persona.box_memory_mib,
                     box_disk_mib: persona.box_disk_mib,
@@ -589,7 +594,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                         .collect::<Result<_>>()?,
                     harness: persona.harness.clone(),
                     name: persona.name.clone(),
-                    secret_set_name: secret_set.name.clone(),
+                    secret_set_names,
                     tumpel_mcp: Some(persona.tumpel_mcp),
                 }))
             })
@@ -622,12 +627,67 @@ pub fn write_new(file: &Path, config: &TenantConfig) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{expiry_values, parse, schema_errors, starter_triggers};
+    use super::{expiry_values, parse, schema_errors, starter, starter_triggers, Live};
     use serde_json::json;
     use std::path::PathBuf;
     use tumpel_api::types::{ConfigExpiry, ConfigSecret};
 
     const EXPIRY_VARIABLE: &str = "TUMPEL_TEST_TOKEN_EXPIRES_AT";
+
+    #[test]
+    fn init_names_every_secret_set_of_a_persona() {
+        let secret_set = |id: &str, name: &str| {
+            serde_json::from_value(json!({
+                "secretSetId": id,
+                "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                "name": name,
+                "keys": [],
+                "createdAt": 1,
+                "updatedAt": 1
+            }))
+            .expect("a secret set")
+        };
+        let live = Live {
+            personas: vec![serde_json::from_value(json!({
+                "personaId": "7d0f0b8e-0000-4000-8000-000000000001",
+                "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                "name": "reviewer",
+                "harness": "ClaudeCode",
+                "secretSetId": "7d0f0b8e-0000-4000-8000-000000000002",
+                "secretSetIds": ["7d0f0b8e-0000-4000-8000-000000000002", "7d0f0b8e-0000-4000-8000-000000000003"],
+                "toolIds": [],
+                "boxRetention": "Auto",
+                "connectorIds": [],
+                "files": [],
+                "tumpelMcp": false,
+                "createdAt": 1,
+                "updatedAt": 1
+            }))
+            .expect("a persona")],
+            secret_sets: vec![
+                secret_set("7d0f0b8e-0000-4000-8000-000000000003", "openrouter"),
+                secret_set("7d0f0b8e-0000-4000-8000-000000000002", "github"),
+            ],
+            pins: Vec::new(),
+            hosts: Vec::new(),
+            connectors: Vec::new(),
+            triggers: Vec::new(),
+        };
+
+        let written = starter(&live, "https://example.test").expect("every set of the persona is live");
+        assert_eq!(
+            serde_json::to_value(written.personas).expect("config personas serialize"),
+            json!([{
+                "name": "reviewer",
+                "harness": "ClaudeCode",
+                "boxRetention": "Auto",
+                "connectorNames": [],
+                "files": [],
+                "secretSetNames": ["github", "openrouter"],
+                "tumpelMcp": false
+            }])
+        );
+    }
 
     #[test]
     fn init_writes_each_live_trigger_naming_its_persona_by_name() {
