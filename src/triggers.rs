@@ -74,15 +74,12 @@ async fn trigger_create(
     let mut body = match fields {
         None => read_json(&file.unwrap_or_default(), "TriggerCreate")?,
         Some(fields) => TriggerCreate {
-            handover: fields
-                .handover_from
-                .as_deref()
-                .map(|from| {
-                    Ok(TriggerHandover {
-                        session_id: id("--handover-from", from)?,
-                    })
-                })
-                .transpose()?,
+            handover: match fields.handover_from {
+                Some(from) => Some(TriggerHandover {
+                    session_id: id("--handover-from", &from)?,
+                }),
+                None => None,
+            },
             model: parsed("--model", &fields.model)?,
             name: parsed("--name", &fields.name)?,
             persona_id: id("--persona-id", &fields.persona_id)?,
