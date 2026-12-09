@@ -70,6 +70,24 @@ async fn trigger_create(
                 .as_deref()
                 .map(|value| parsed("--repository", value))
                 .transpose()?;
+            let when = match (fields.cron.as_deref(), fields.at.as_deref()) {
+                (Some(expression), None) => Some(
+                    CronSchedule {
+                        expression: parsed("--cron", expression)?,
+                        kind: CronScheduleKind::Cron,
+                        time_zone: parsed("--time-zone", fields.time_zone.as_deref().unwrap_or("UTC"))?,
+                    }
+                    .into(),
+                ),
+                (None, Some(at)) => Some(
+                    AtSchedule {
+                        at: parsed("--at", at)?,
+                        kind: AtScheduleKind::At,
+                    }
+                    .into(),
+                ),
+                _ => None,
+            };
             TriggerCreate {
                 handover: fields
                     .handover_from
@@ -82,41 +100,27 @@ async fn trigger_create(
                 prompt: prompt(fields.prompt, fields.prompt_file)?
                     .ok_or_else(|| anyhow!("pass --prompt or --prompt-file"))?,
                 session_id: fields.session_id.map(|value| id("--session-id", &value)).transpose()?,
-                source: if fields.cron.is_some() || fields.at.is_some() {
-                    CreateScheduleTriggerSource {
+                source: match (when, &fields.connector) {
+                    (Some(when), _) => CreateScheduleTriggerSource {
                         kind: CreateScheduleTriggerSourceKind::Schedule,
                         repository,
-                        when: match fields.cron.as_deref() {
-                            Some(expression) => CronSchedule {
-                                expression: parsed("--cron", expression)?,
-                                kind: CronScheduleKind::Cron,
-                                time_zone: parsed("--time-zone", fields.time_zone.as_deref().unwrap_or("UTC"))?,
-                            }
-                            .into(),
-                            None => AtSchedule {
-                                at: parsed("--at", fields.at.as_deref().unwrap_or_default())?,
-                                kind: AtScheduleKind::At,
-                            }
-                            .into(),
-                        },
+                        when,
                     }
-                    .into()
-                } else if let Some(connector) = &fields.connector {
-                    ConnectorTriggerSource {
+                    .into(),
+                    (None, Some(connector)) => ConnectorTriggerSource {
                         conditions: conditions(&fields.condition)?,
                         connector_id: id("--connector", connector)?,
                         event: parsed("--event", fields.event.as_deref().unwrap_or_default())?,
                         kind: ConnectorTriggerSourceKind::Connector,
                         repository,
                     }
-                    .into()
-                } else {
-                    source(
+                    .into(),
+                    (None, None) => source(
                         &fields.source.unwrap_or_default(),
                         fields.event.as_deref().unwrap_or_default(),
                         &fields.condition,
                     )?
-                    .into()
+                    .into(),
                 },
             }
         }
