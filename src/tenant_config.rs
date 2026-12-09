@@ -471,7 +471,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .filter_map(|trigger| {
             let source = match &trigger.source {
                 TriggerSource::GitHubTriggerSource(source) => source,
-                TriggerSource::ConnectorTriggerSource(_) => return None,
+                TriggerSource::ConnectorTriggerSource(_) | TriggerSource::ScheduleTriggerSource(_) => return None,
                 TriggerSource::Unrecognised(_) => return Some(Err(crate::unrecognised_response(endpoint).into())),
             };
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
