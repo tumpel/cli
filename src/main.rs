@@ -41,6 +41,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the trigger create flags are the widest in the tree and the parsed command is never copied"
+)]
 enum Command {
     /// Sign this terminal in through a browser on any device.
     Login {
@@ -924,7 +928,7 @@ struct TriggerFields {
     /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
     #[arg(long, required = false, required_unless_present = "given")]
     model: String,
-    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`.
+    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
     #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
     /// A file holding the prompt.
@@ -934,7 +938,7 @@ struct TriggerFields {
     #[arg(long, visible_alias = "session")]
     session_id: Option<String>,
     /// The `sessionId` or name of the session a started session takes over from, with --cron or --at; the new session reads the old transcript itself from a link in its prompt.
-    #[arg(long, value_name = "SESSION", conflicts_with = "session_id")]
+    #[arg(long, value_name = "SESSION", conflicts_with_all = ["session_id", "source", "connector"])]
     handover_from: Option<String>,
     /// With --connector, --cron or --at and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
     #[arg(long, conflicts_with_all = ["session_id", "source"])]

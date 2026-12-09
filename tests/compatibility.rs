@@ -629,13 +629,14 @@ async fn trigger_create_sends_a_cron_schedule_with_its_time_zone_and_repository(
                          "prompt": "Review yesterday",
                          "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
                                     "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"}}});
-    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "morning-review",
-                      "personaId": ID, "model": "test-model", "prompt": "Review yesterday",
-                      "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
-                                 "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"},
-                                 "state": {"kind": "Armed", "nextRunAt": "2026-12-10T06:00:00Z"},
-                                 "lastRun": {"kind": "Never"}},
-                      "createdAt": 1, "updatedAt": 1});
+    let mut body = request.clone();
+    body["triggerId"] = json!(ID);
+    body["tenantId"] = json!(ID);
+    body["principalId"] = json!(ID);
+    body["createdAt"] = json!(1);
+    body["updatedAt"] = json!(1);
+    body["source"]["state"] = json!({"kind": "Armed", "nextRunAt": "2026-12-10T06:00:00Z"});
+    body["source"]["lastRun"] = json!({"kind": "Never"});
     let stdout = http(
         &[
             "trigger",
@@ -670,13 +671,14 @@ async fn trigger_create_reads_a_cron_wake_up_without_a_time_zone_in_utc() {
                          "prompt": "Go on", "sessionId": OTHER_ID,
                          "source": {"kind": "Schedule",
                                      "when": {"expression": "30 8 * * 1-5", "kind": "Cron", "timeZone": "UTC"}}});
-    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-up",
-                      "personaId": ID, "model": "test-model", "prompt": "Go on", "sessionId": OTHER_ID,
-                      "source": {"kind": "Schedule",
-                                 "when": {"expression": "30 8 * * 1-5", "kind": "Cron", "timeZone": "UTC"},
-                                 "state": {"kind": "Armed", "nextRunAt": "2026-12-10T08:30:00Z"},
-                                 "lastRun": {"kind": "Never"}},
-                      "createdAt": 1, "updatedAt": 1});
+    let mut body = request.clone();
+    body["triggerId"] = json!(ID);
+    body["tenantId"] = json!(ID);
+    body["principalId"] = json!(ID);
+    body["createdAt"] = json!(1);
+    body["updatedAt"] = json!(1);
+    body["source"]["state"] = json!({"kind": "Armed", "nextRunAt": "2026-12-10T08:30:00Z"});
+    body["source"]["lastRun"] = json!({"kind": "Never"});
     let stdout = http(
         &[
             "trigger",
@@ -709,14 +711,14 @@ async fn trigger_create_sends_an_at_schedule_with_the_session_a_handover_name_re
                          "personaId": ID, "prompt": "Take over from the linked session",
                          "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
                                     "when": {"at": "2026-12-10T07:00:00Z", "kind": "At"}}});
-    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "handover",
-                      "handover": {"sessionId": OTHER_ID},
-                      "personaId": ID, "model": "test-model", "prompt": "Take over from the linked session",
-                      "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
-                                 "when": {"at": "2026-12-10T07:00:00Z", "kind": "At"},
-                                 "state": {"kind": "Armed", "nextRunAt": "2026-12-10T07:00:00Z"},
-                                 "lastRun": {"kind": "Never"}},
-                      "createdAt": 1, "updatedAt": 1});
+    let mut body = request.clone();
+    body["triggerId"] = json!(ID);
+    body["tenantId"] = json!(ID);
+    body["principalId"] = json!(ID);
+    body["createdAt"] = json!(1);
+    body["updatedAt"] = json!(1);
+    body["source"]["state"] = json!({"kind": "Armed", "nextRunAt": "2026-12-10T07:00:00Z"});
+    body["source"]["lastRun"] = json!({"kind": "Never"});
     let stdout = http(
         &[
             "trigger",
@@ -749,43 +751,34 @@ async fn trigger_create_sends_an_at_schedule_with_the_session_a_handover_name_re
 }
 
 #[tokio::test]
-async fn trigger_pause_prints_the_paused_schedule() {
-    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "morning-review",
-                      "personaId": ID, "model": "test-model", "prompt": "Review yesterday",
-                      "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
-                                 "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"},
-                                 "state": {"kind": "Paused", "pausedAt": "2026-12-10T09:00:00Z"},
-                                 "lastRun": {"kind": "Never"}},
-                      "createdAt": 1, "updatedAt": 1});
+async fn trigger_pause_and_resume_print_the_schedule_state() {
+    let paused = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "morning-review",
+                            "personaId": ID, "model": "test-model", "prompt": "Review yesterday",
+                            "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
+                                       "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"},
+                                       "state": {"kind": "Paused", "pausedAt": "2026-12-10T09:00:00Z"},
+                                       "lastRun": {"kind": "Never"}},
+                            "createdAt": 1, "updatedAt": 1});
+    let mut armed = paused.clone();
+    armed["source"]["state"] = json!({"kind": "Armed", "nextRunAt": "2026-12-11T06:00:00Z"});
     let stdout = http(
         &["trigger", "pause", ID],
-        &[(&format!("POST /v1/triggers/{ID}/pause HTTP/1.1"), &body)],
+        &[(&format!("POST /v1/triggers/{ID}/pause HTTP/1.1"), &paused)],
         0,
         false,
         "",
     )
     .await;
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
-}
-
-#[tokio::test]
-async fn trigger_resume_prints_the_armed_schedule() {
-    let body = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "morning-review",
-                      "personaId": ID, "model": "test-model", "prompt": "Review yesterday",
-                      "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
-                                 "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"},
-                                 "state": {"kind": "Armed", "nextRunAt": "2026-12-11T06:00:00Z"},
-                                 "lastRun": {"kind": "Never"}},
-                      "createdAt": 1, "updatedAt": 1});
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), paused);
     let stdout = http(
         &["trigger", "resume", ID],
-        &[(&format!("POST /v1/triggers/{ID}/resume HTTP/1.1"), &body)],
+        &[(&format!("POST /v1/triggers/{ID}/resume HTTP/1.1"), &armed)],
         0,
         false,
         "",
     )
     .await;
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), armed);
 }
 
 #[tokio::test]

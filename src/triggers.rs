@@ -5,9 +5,9 @@ use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
 use tumpel_api::types::{
     AtSchedule, AtScheduleKind, ConnectorTriggerSource, ConnectorTriggerSourceKind, CreateScheduleTriggerSource,
-    CreateScheduleTriggerSourceKind, CreateTriggerSource, CronSchedule, CronScheduleKind, DraftTriggerTest,
-    DraftTriggerTestKind, GitHubTriggerSource, Prompt, ScheduleWhen, StoredTriggerTest, StoredTriggerTestKind,
-    TriggerCondition, TriggerCreate, TriggerHandover, TriggerPatch, TriggerTest,
+    CreateScheduleTriggerSourceKind, CronSchedule, CronScheduleKind, DraftTriggerTest, DraftTriggerTestKind,
+    GitHubTriggerSource, Prompt, StoredTriggerTest, StoredTriggerTestKind, TriggerCondition, TriggerCreate,
+    TriggerHandover, TriggerPatch, TriggerTest,
 };
 use tumpel_api::Client;
 
@@ -48,15 +48,6 @@ fn source(kind: &str, event: &str, wheres: &[String]) -> Result<GitHubTriggerSou
     })
 }
 
-fn schedule(when: ScheduleWhen, repository: Option<&str>) -> Result<CreateTriggerSource> {
-    Ok(CreateScheduleTriggerSource {
-        kind: CreateScheduleTriggerSourceKind::Schedule,
-        repository: repository.map(|value| parsed("--repository", value)).transpose()?,
-        when,
-    }
-    .into())
-}
-
 fn prompt(text: Option<String>, file: Option<PathBuf>) -> Result<Option<Prompt>> {
     if let Some(file) = file {
         let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
@@ -73,59 +64,62 @@ async fn trigger_create(
 ) -> Result<TriggerCreate> {
     let mut body = match fields {
         None => read_json(&file.unwrap_or_default(), "TriggerCreate")?,
-        Some(fields) => TriggerCreate {
-            handover: match fields.handover_from {
-                Some(from) => Some(TriggerHandover {
-                    session_id: id("--handover-from", &from)?,
-                }),
-                None => None,
-            },
-            model: parsed("--model", &fields.model)?,
-            name: parsed("--name", &fields.name)?,
-            persona_id: id("--persona-id", &fields.persona_id)?,
-            prompt: prompt(fields.prompt, fields.prompt_file)?
-                .ok_or_else(|| anyhow!("pass --prompt or --prompt-file"))?,
-            session_id: fields.session_id.map(|value| id("--session-id", &value)).transpose()?,
-            source: if let Some(expression) = &fields.cron {
-                schedule(
-                    CronSchedule {
-                        expression: parsed("--cron", expression)?,
-                        kind: CronScheduleKind::Cron,
-                        time_zone: parsed("--time-zone", fields.time_zone.as_deref().unwrap_or("UTC"))?,
+        Some(fields) => {
+            let repository = fields
+                .repository
+                .as_deref()
+                .map(|value| parsed("--repository", value))
+                .transpose()?;
+            TriggerCreate {
+                handover: fields
+                    .handover_from
+                    .as_deref()
+                    .map(|from| id("--handover-from", from).map(|session_id| TriggerHandover { session_id }))
+                    .transpose()?,
+                model: parsed("--model", &fields.model)?,
+                name: parsed("--name", &fields.name)?,
+                persona_id: id("--persona-id", &fields.persona_id)?,
+                prompt: prompt(fields.prompt, fields.prompt_file)?
+                    .ok_or_else(|| anyhow!("pass --prompt or --prompt-file"))?,
+                session_id: fields.session_id.map(|value| id("--session-id", &value)).transpose()?,
+                source: if fields.cron.is_some() || fields.at.is_some() {
+                    CreateScheduleTriggerSource {
+                        kind: CreateScheduleTriggerSourceKind::Schedule,
+                        repository,
+                        when: match fields.cron.as_deref() {
+                            Some(expression) => CronSchedule {
+                                expression: parsed("--cron", expression)?,
+                                kind: CronScheduleKind::Cron,
+                                time_zone: parsed("--time-zone", fields.time_zone.as_deref().unwrap_or("UTC"))?,
+                            }
+                            .into(),
+                            None => AtSchedule {
+                                at: parsed("--at", fields.at.as_deref().unwrap_or_default())?,
+                                kind: AtScheduleKind::At,
+                            }
+                            .into(),
+                        },
                     }
-                    .into(),
-                    fields.repository.as_deref(),
-                )?
-            } else if let Some(at) = &fields.at {
-                schedule(
-                    AtSchedule {
-                        at: parsed("--at", at)?,
-                        kind: AtScheduleKind::At,
+                    .into()
+                } else if let Some(connector) = &fields.connector {
+                    ConnectorTriggerSource {
+                        conditions: conditions(&fields.condition)?,
+                        connector_id: id("--connector", connector)?,
+                        event: parsed("--event", fields.event.as_deref().unwrap_or_default())?,
+                        kind: ConnectorTriggerSourceKind::Connector,
+                        repository,
                     }
-                    .into(),
-                    fields.repository.as_deref(),
-                )?
-            } else if let Some(connector) = &fields.connector {
-                ConnectorTriggerSource {
-                    conditions: conditions(&fields.condition)?,
-                    connector_id: id("--connector", connector)?,
-                    event: parsed("--event", fields.event.as_deref().unwrap_or_default())?,
-                    kind: ConnectorTriggerSourceKind::Connector,
-                    repository: fields
-                        .repository
-                        .map(|value| parsed("--repository", &value))
-                        .transpose()?,
-                }
-                .into()
-            } else {
-                source(
-                    &fields.source.unwrap_or_default(),
-                    fields.event.as_deref().unwrap_or_default(),
-                    &fields.condition,
-                )?
-                .into()
-            },
-        },
+                    .into()
+                } else {
+                    source(
+                        &fields.source.unwrap_or_default(),
+                        fields.event.as_deref().unwrap_or_default(),
+                        &fields.condition,
+                    )?
+                    .into()
+                },
+            }
+        }
     };
     if let Some(session) = &body.session_id {
         body.session_id = Some(resolve_session(client, endpoint, "--session-id", session).await?);

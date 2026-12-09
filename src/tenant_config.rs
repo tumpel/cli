@@ -466,13 +466,23 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .iter()
         .map(|persona| (persona.persona_id.as_str(), &persona.name))
         .collect();
+    if triggers
+        .iter()
+        .any(|trigger| matches!(trigger.source, TriggerSource::Unrecognised(_)))
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    if triggers
+        .iter()
+        .any(|trigger| !matches!(trigger.source, TriggerSource::GitHubTriggerSource(_)) || trigger.session_id.is_some())
+    {
+        return Ok(Vec::new());
+    }
     triggers
         .iter()
         .filter_map(|trigger| {
-            let source = match &trigger.source {
-                TriggerSource::GitHubTriggerSource(source) => source,
-                TriggerSource::ConnectorTriggerSource(_) | TriggerSource::ScheduleTriggerSource(_) => return None,
-                TriggerSource::Unrecognised(_) => return Some(Err(crate::unrecognised_response(endpoint).into())),
+            let TriggerSource::GitHubTriggerSource(source) = &trigger.source else {
+                return None;
             };
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
                 anyhow!(
@@ -630,7 +640,7 @@ mod tests {
     use super::{expiry_values, parse, schema_errors, starter, starter_triggers, Live};
     use serde_json::json;
     use std::path::PathBuf;
-    use tumpel_api::types::{ConfigExpiry, ConfigSecret};
+    use tumpel_api::types::{ConfigExpiry, ConfigSecret, Trigger};
 
     const EXPIRY_VARIABLE: &str = "TUMPEL_TEST_TOKEN_EXPIRES_AT";
 
@@ -750,6 +760,66 @@ mod tests {
             "https://example.test"
         )
         .is_err());
+    }
+
+    #[test]
+    fn init_leaves_the_trigger_list_out_when_a_live_trigger_is_not_declared_in_config() {
+        let live = Live {
+            personas: vec![serde_json::from_value(json!({
+                "personaId": "7d0f0b8e-0000-4000-8000-000000000001",
+                "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                "name": "reviewer",
+                "harness": "ClaudeCode",
+                "secretSetId": "7d0f0b8e-0000-4000-8000-000000000002",
+                "secretSetIds": [],
+                "toolIds": [],
+                "boxRetention": "Auto",
+                "connectorIds": [],
+                "files": [],
+                "tumpelMcp": false,
+                "createdAt": 1,
+                "updatedAt": 1
+            }))
+            .expect("a persona")],
+            secret_sets: Vec::new(),
+            pins: Vec::new(),
+            hosts: Vec::new(),
+            connectors: Vec::new(),
+            triggers: vec![
+                serde_json::from_value::<Trigger>(json!({
+                    "triggerId": "7d0f0b8e-0000-4000-8000-000000000003",
+                    "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                    "name": "agent-review",
+                    "source": {"kind": "GitHub", "event": "status", "conditions": []},
+                    "personaId": "7d0f0b8e-0000-4000-8000-000000000001",
+                    "model": "claude-opus-5-5",
+                    "prompt": "Review {{target_url}}.",
+                    "principalId": "7d0f0b8e-0000-4000-8000-000000000004",
+                    "createdAt": 1,
+                    "updatedAt": 1
+                }))
+                .expect("a trigger"),
+                serde_json::from_value::<Trigger>(json!({
+                    "triggerId": "7d0f0b8e-0000-4000-8000-000000000006",
+                    "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                    "name": "morning-review",
+                    "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
+                               "when": {"expression": "0 7 * * *", "kind": "Cron", "timeZone": "UTC"},
+                               "state": {"kind": "Armed", "nextRunAt": "2026-12-10T06:00:00Z"},
+                               "lastRun": {"kind": "Never"}},
+                    "personaId": "7d0f0b8e-0000-4000-8000-000000000001",
+                    "model": "claude-opus-5-5",
+                    "prompt": "Review yesterday.",
+                    "principalId": "7d0f0b8e-0000-4000-8000-000000000004",
+                    "createdAt": 1,
+                    "updatedAt": 1
+                }))
+                .expect("a trigger"),
+            ],
+        };
+        let written = serde_json::to_value(starter(&live, "https://example.test").expect("the tenant is live"))
+            .expect("the starter config serializes");
+        assert!(written.get("triggers").is_none());
     }
 
     fn config_with_expiry_from_env(name: &str) -> PathBuf {
