@@ -466,13 +466,26 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .iter()
         .map(|persona| (persona.persona_id.as_str(), &persona.name))
         .collect();
+    if triggers
+        .iter()
+        .any(|trigger| matches!(trigger.source, TriggerSource::Unrecognised(_)))
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    if triggers
+        .iter()
+        .any(|trigger| trigger.session_id.is_none() && !matches!(trigger.source, TriggerSource::GitHubTriggerSource(_)))
+    {
+        return Ok(Vec::new());
+    }
     triggers
         .iter()
         .filter_map(|trigger| {
-            let source = match &trigger.source {
-                TriggerSource::GitHubTriggerSource(source) => source,
-                TriggerSource::ConnectorTriggerSource(_) => return None,
-                TriggerSource::Unrecognised(_) => return Some(Err(crate::unrecognised_response(endpoint).into())),
+            if trigger.session_id.is_some() {
+                return None;
+            }
+            let TriggerSource::GitHubTriggerSource(source) = &trigger.source else {
+                return None;
             };
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
                 anyhow!(
@@ -712,7 +725,7 @@ mod tests {
             "event": "status",
             "conditions": [{ "field": "state", "values": ["pending"] }]
         });
-        let trigger = |persona_id: &str| {
+        let trigger = |persona_id: &str, source: serde_json::Value| {
             serde_json::from_value(json!({
                 "triggerId": "7d0f0b8e-0000-4000-8000-000000000003",
                 "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
@@ -730,7 +743,7 @@ mod tests {
 
         let written = starter_triggers(
             &personas,
-            &[trigger("7d0f0b8e-0000-4000-8000-000000000001")],
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone())],
             "https://example.test",
         )
         .expect("the trigger's persona is live");
@@ -746,10 +759,48 @@ mod tests {
         );
         assert!(starter_triggers(
             &personas,
-            &[trigger("7d0f0b8e-0000-4000-8000-000000000005")],
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000005", source.clone())],
             "https://example.test"
         )
         .is_err());
+        let mut targeted = trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone());
+        targeted.session_id = Some("7d0f0b8e-0000-4000-8000-000000000007".parse().expect("a session id"));
+        let written = starter_triggers(
+            &personas,
+            &[
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone()),
+                targeted,
+            ],
+            "https://example.test",
+        )
+        .expect("a targeted trigger is skipped on its own");
+        assert_eq!(
+            serde_json::to_value(written).expect("config triggers serialize"),
+            json!([{
+                "name": "agent-review",
+                "source": source,
+                "personaName": "reviewer",
+                "model": "claude-opus-5-5",
+                "prompt": "Review {{target_url}}."
+            }])
+        );
+        let schedule = json!({"kind": "Schedule", "repository": "https://github.com/example/project",
+                               "when": {"expression": "0 7 * * *", "kind": "Cron", "timeZone": "UTC"},
+                               "state": {"kind": "Armed", "nextRunAt": "2026-12-10T06:00:00Z"},
+                               "lastRun": {"kind": "Never"}});
+        let written = starter_triggers(
+            &personas,
+            &[
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", source),
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", schedule),
+            ],
+            "https://example.test",
+        )
+        .expect("the tenant's triggers stay as they are");
+        assert_eq!(
+            serde_json::to_value(written).expect("config triggers serialize"),
+            json!([])
+        );
     }
 
     fn config_with_expiry_from_env(name: &str) -> PathBuf {

@@ -41,6 +41,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the trigger create flags are the widest in the tree and the parsed command is never copied"
+)]
 enum Command {
     /// Sign this terminal in through a browser on any device.
     Login {
@@ -125,7 +129,7 @@ enum Command {
         #[command(subcommand)]
         command: SubscriptionCommand,
     },
-    /// Create, list, get, update, delete or test the triggers that start a session when a GitHub event matches them (Owner only to change).
+    /// Create, list, get, update, pause, resume, delete or test the triggers that start a session when a GitHub event, a connector webhook or a schedule time matches them (Owner only to change).
     Trigger {
         #[command(subcommand)]
         command: TriggerCommand,
@@ -859,6 +863,16 @@ enum TriggerCommand {
         #[arg(long)]
         prompt_file: Option<PathBuf>,
     },
+    /// Pause a schedule so it holds no next run and fires nothing, until tumpel trigger resume.
+    Pause {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
+    /// Resume a paused schedule from now: a Cron schedule at its next matching minute, an At schedule at its time or at once if that is past.
+    Resume {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
     /// Delete a trigger; the sessions it started stay.
     Delete {
         /// The `triggerId` that tumpel trigger list prints.
@@ -887,25 +901,34 @@ struct TriggerFields {
     /// The trigger name, unique in the tenant.
     #[arg(long, required = false, required_unless_present = "given")]
     name: String,
-    /// Where the events come from: GitHub. Leave it out with --connector.
-    #[arg(long, required_unless_present_any = ["given", "connector"], conflicts_with = "connector")]
+    /// Where the events come from: GitHub. Leave it out with --connector, --cron or --at.
+    #[arg(long, required_unless_present_any = ["given", "connector", "cron", "at"], conflicts_with_all = ["connector", "cron", "at"])]
     source: Option<String>,
     /// The `connectorId` whose webhook events it listens to, in place of --source; tumpel connector get shows its event catalog.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["cron", "at"])]
     connector: Option<String>,
-    /// The event type: for GitHub `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`; with --connector an event from the connector's catalog, such as `answer.posted`.
-    #[arg(long, required = false, required_unless_present = "given")]
-    event: String,
+    /// The event type: for GitHub `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`; with --connector an event from the connector's catalog, such as `answer.posted`. Leave it out with --cron or --at.
+    #[arg(long, required = false, required_unless_present_any = ["given", "cron", "at"], conflicts_with_all = ["cron", "at"])]
+    event: Option<String>,
     /// A condition as `<field>=<value>`, such as `action=closed`, the field a dotted path into the payload. Repeat a field to match any of its values; conditions on different fields must all hold. Left out, every event of the type matches.
-    #[arg(long = "where", value_name = "FIELD=VALUE")]
+    #[arg(long = "where", value_name = "FIELD=VALUE", conflicts_with_all = ["cron", "at"])]
     condition: Vec<String>,
+    /// A five-field cron expression, such as `0 7 * * 1-5`, the trigger fires a prompt at every minute it matches, read in --time-zone. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["at", "source", "connector", "event", "condition"])]
+    cron: Option<String>,
+    /// The IANA time zone the cron expression is read in, such as Europe/Amsterdam. Left out, the expression is read in UTC.
+    #[arg(long, requires = "cron")]
+    time_zone: Option<String>,
+    /// The time the trigger fires a prompt once at, such as 2026-12-10T07:00:00Z; a time already past fires at once. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["cron", "source", "connector", "event", "condition"])]
+    at: Option<String>,
     /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
     #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
     /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
     #[arg(long, required = false, required_unless_present = "given")]
     model: String,
-    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`.
+    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
     #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
     /// A file holding the prompt.
@@ -914,8 +937,11 @@ struct TriggerFields {
     /// The `sessionId` or name of the session each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
     #[arg(long, visible_alias = "session")]
     session_id: Option<String>,
-    /// With --connector and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
-    #[arg(long, requires = "connector", conflicts_with = "session_id")]
+    /// The `sessionId` or name of the session a started session takes over from, with --cron or --at; the new session reads the old transcript itself from a link in its prompt.
+    #[arg(long, value_name = "SESSION", conflicts_with_all = ["session_id", "source", "connector"])]
+    handover_from: Option<String>,
+    /// With --connector, --cron or --at and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
+    #[arg(long, conflicts_with_all = ["session_id", "source"])]
     repository: Option<String>,
 }
 
