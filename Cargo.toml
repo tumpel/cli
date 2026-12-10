@@ -45,6 +45,9 @@ unimplemented = "deny"
 lto = true
 codegen-units = 1
 
+[profile.dev]
+debug = false
+
 [profile.ci]
 inherits = "release"
 debug = false
