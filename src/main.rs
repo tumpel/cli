@@ -179,7 +179,7 @@ enum Command {
         #[command(subcommand)]
         command: PrebuildTemplateCommand,
     },
-    /// Mint a Claude subscription token into a secret set from a short-lived box, without installing Claude Code.
+    /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
         #[command(subcommand)]
         command: ClaudeSetupCommand,
