@@ -1219,7 +1219,7 @@ enum ClaudeSetupCommand {
     Start {
         /// The `secretSetId` tumpel secret-set list prints.
         secret_set_id: String,
-        /// The harness to sign in to. Defaults to ClaudeCode.
+        /// The harness to sign in to. Defaults to `ClaudeCode`.
         #[arg(long, value_parser = ["ClaudeCode", "Codex", "Antigravity"])]
         harness: Option<String>,
     },
