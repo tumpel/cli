@@ -81,6 +81,7 @@ fn session_parts<'a>(
         Session::RunningSession(session) => (&session.session_id, &session.last_turn),
         Session::StoppingSession(session) => (&session.session_id, &session.last_turn),
         Session::StoppedSession(session) => (&session.session_id, &session.last_turn),
+        Session::SuspendedSession(session) => (&session.session_id, &session.last_turn),
         Session::ArchivedSession(session) => (&session.session_id, &session.last_turn),
         Session::FailedSession(session) => (&session.session_id, &session.last_turn),
         Session::UnknownSession(session) => (&session.session_id, &session.last_turn),

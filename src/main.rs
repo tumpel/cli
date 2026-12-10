@@ -179,7 +179,7 @@ enum Command {
         #[command(subcommand)]
         command: PrebuildTemplateCommand,
     },
-    /// Mint a Claude subscription token into a secret set from a short-lived box, without installing Claude Code.
+    /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
         #[command(subcommand)]
         command: ClaudeSetupCommand,
@@ -1215,10 +1215,13 @@ enum OpenrouterCommand {
 
 #[derive(Subcommand)]
 enum ClaudeSetupCommand {
-    /// Start a box that runs claude setup-token; read it with get until it shows the sign-in URL.
+    /// Start a sign-in. Read the setup with get until it shows the sign-in URL.
     Start {
-        /// The `secretSetId` tumpel secret-set list prints; the token lands there as `CLAUDE_CODE_OAUTH_TOKEN`.
+        /// The `secretSetId` tumpel secret-set list prints.
         secret_set_id: String,
+        /// The harness to sign in to. Defaults to `ClaudeCode`.
+        #[arg(long, value_parser = ["ClaudeCode", "Codex", "Antigravity"])]
+        harness: Option<String>,
     },
     /// Show the running Claude setup of one secret set, if any, to resume it.
     List {
