@@ -676,6 +676,7 @@ mod tests {
             memory_held_mib: 34816,
             disk_budget_mib: 380_000,
             disk_held_mib: 360_448,
+            suspended_disk_mib: None,
         };
         for (negotiated, memory_budget, disk_budget) in
             [(42, 36130, 380_000), (43, 45162, 380_000), (44, 45162, 760_000)]
@@ -698,6 +699,7 @@ mod tests {
             memory_held_mib: 34816,
             disk_budget_mib: 380_000,
             disk_held_mib: 360_448,
+            suspended_disk_mib: None,
         };
         assert!(host_capacity("tumpel-host", &usage, 25, 100, 44)
             .ends_with("12 more 32 GiB box disks fit (reservation estimate)"));
