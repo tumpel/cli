@@ -20,6 +20,7 @@ mod triggers;
 
 use anyhow::{bail, Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand};
+use semver::Version;
 use serde::Serialize;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -1548,6 +1549,42 @@ fn signed_in() -> Result<(CliCredentials, Client)> {
     Ok((credentials, client))
 }
 
+fn newer_cli_version<'a>(running: &str, released: impl IntoIterator<Item = &'a str>) -> Result<Option<Version>> {
+    let running = Version::parse(running).context("the running CLI version is invalid; reinstall the CLI")?;
+    let mut latest: Option<Version> = None;
+    for raw in released {
+        let candidate = Version::parse(raw).with_context(|| {
+            format!(
+                "the current release carries invalid CLI version {raw:?}; ask the operator to publish a valid release"
+            )
+        })?;
+        if latest.as_ref().is_none_or(|held| candidate > *held) {
+            latest = Some(candidate);
+        }
+    }
+    Ok(latest.filter(|latest| latest > &running))
+}
+
+async fn warn_on_version_skew() -> Result<()> {
+    let running = env!("TUMPEL_RELEASE_VERSION");
+    if running.starts_with("0.0.0-") {
+        return Ok(());
+    }
+    let (credentials, client) = signed_in()?;
+    let current = answered(client.releases_current().await, || {
+        format!("{}/v1/releases/current", credentials.endpoint)
+    })?;
+    let latest = newer_cli_version(running, current.clis.iter().map(|cli| cli.cli_version.as_ref()))?;
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    eprintln!(
+        "tumpel {running} is out of date; install {latest} with: curl -fsSL {}/v1/releases/install.sh | sh",
+        credentials.endpoint
+    );
+    Ok(())
+}
+
 const UNRECOGNISED_RESPONSE_EXIT: u8 = 3;
 static UPDATE_MESSAGE_PRINTED: AtomicBool = AtomicBool::new(false);
 
@@ -1875,6 +1912,22 @@ fn main() -> ExitCode {
         }
     };
     let outcome = runtime.block_on(async {
+        let local = matches!(
+            &cli.command,
+            Command::Login { .. }
+                | Command::Config {
+                    command: ConfigCommand::Validate { .. }
+                }
+        );
+        if !local {
+            match warn_on_version_skew().await {
+                Ok(()) => {}
+                Err(error) if error.is::<UnrecognisedResponse>() => return Err(error),
+                Err(error) => {
+                    eprintln!("tumpel: checking for a CLI update failed: {error:#}; the command will continue");
+                }
+            }
+        }
         match cli.command {
             Command::Login { endpoint, name } => login(endpoint, name).await,
             Command::Whoami => whoami().await,
@@ -2104,8 +2157,23 @@ mod tests {
     }
 
     #[test]
+    fn version_skew_uses_semver_order_and_ignores_older_or_equal_releases() {
+        assert_eq!(
+            newer_cli_version("0.3.0", ["0.3.0", "0.4.0-rc.1", "0.3.9"]).unwrap(),
+            Some(Version::parse("0.4.0-rc.1").unwrap())
+        );
+        assert_eq!(newer_cli_version("1.0.0", ["1.0.0-rc.44"]).unwrap(), None);
+        assert_eq!(newer_cli_version("1.0.0-rc.44", ["1.0.0-rc.44"]).unwrap(), None);
+        assert!(newer_cli_version("0.3.0", ["not-a-version"]).is_err());
+    }
+
+    #[test]
     fn persona_update_takes_tumpel_mcp_as_a_change_and_conflicts_with_a_file() {
-        assert!(parses(&["persona", "update", "p1", "--tumpel-mcp", "false"]));
+        for value in ["true", "false"] {
+            assert!(parses(&["persona", "update", "p1", "--tumpel-mcp", value]));
+        }
+        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp"]));
+        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp", "yes"]));
         assert!(!parses(&[
             "persona",
             "update",

@@ -257,6 +257,30 @@ async fn persona_update_keeps_every_secret_set_unless_one_is_passed() {
 }
 
 #[tokio::test]
+async fn persona_update_sends_both_tumpel_mcp_values() {
+    for (value, enabled) in [("true", true), ("false", false)] {
+        let current = json!({"personaId": ID, "tenantId": ID, "name": "reviewer", "harness": "Codex",
+               "secretSetId": OTHER_ID, "secretSetIds": [OTHER_ID, THIRD_ID], "toolIds": [],
+               "boxRetention": "Auto", "connectorIds": [], "files": [], "tumpelMcp": !enabled,
+               "createdAt": 1, "updatedAt": 1});
+        let mut updated = current.clone();
+        updated["tumpelMcp"] = json!(enabled);
+        let stdout = http(
+            &["persona", "update", ID, "--tumpel-mcp", value],
+            &[
+                (&format!("GET /v1/personas/{ID} HTTP/1.1"), &current),
+                (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Auto","connectorIds":[],"files":[],"name":"reviewer","tumpelMcp":{enabled}}}"#), &updated),
+            ],
+            0,
+            false,
+            "",
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), updated);
+    }
+}
+
+#[tokio::test]
 async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
     let trigger = json!({"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-status",
                          "personaId": ID, "model": "test-model", "prompt": "Read", "sessionId": OTHER_ID,
