@@ -116,28 +116,23 @@ async fn persona_create(
     })
 }
 
-struct PersonaChange {
-    name: Option<String>,
-    secret_set_id: Option<String>,
+async fn persona_update(
+    client: &Client,
+    url: &str,
+    id: &EntityId,
+    fields: PersonaPatchFields,
     persona_file: Vec<String>,
-    connector: Vec<String>,
     no_connectors: bool,
-    box_memory_mib: Option<i32>,
-    box_disk_mib: Option<i32>,
-    box_retention: Option<String>,
-}
-
-async fn persona_update(client: &Client, url: &str, id: &EntityId, change: PersonaChange) -> Result<PersonaUpdate> {
-    let PersonaChange {
+) -> Result<PersonaUpdate> {
+    let PersonaPatchFields {
         name,
         secret_set_id,
-        persona_file,
         connector,
-        no_connectors,
         box_memory_mib,
         box_disk_mib,
         box_retention,
-    } = change;
+        tumpel_mcp,
+    } = fields;
     let current = answered(client.personas_get(id).await, || url.to_string())?;
     let files = if persona_file.is_empty() {
         current
@@ -182,7 +177,7 @@ async fn persona_update(client: &Client, url: &str, id: &EntityId, change: Perso
         secret_set_id: secret_set_id.map(|raw| entity_id(&raw, "secret set")).transpose()?,
         secret_set_ids: Vec::new(),
         tool_ids: Vec::new(),
-        tumpel_mcp: Some(current.tumpel_mcp),
+        tumpel_mcp: Some(tumpel_mcp.unwrap_or(current.tumpel_mcp)),
     })
 }
 
@@ -488,37 +483,15 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
         PersonaCommand::Update {
             persona_id,
             file,
-            name,
-            secret_set_id,
             persona_file,
-            connector,
             no_connectors,
-            box_memory_mib,
-            box_disk_mib,
-            box_retention,
+            fields,
         } => {
             let id = entity_id(&persona_id, "persona")?;
             let url = format!("{endpoint}/v1/personas/{persona_id}");
             let body = match file {
                 Some(file) => read_json(&file, "PersonaUpdate")?,
-                None => {
-                    persona_update(
-                        &client,
-                        &url,
-                        &id,
-                        PersonaChange {
-                            name,
-                            secret_set_id,
-                            persona_file,
-                            connector,
-                            no_connectors,
-                            box_memory_mib,
-                            box_disk_mib,
-                            box_retention,
-                        },
-                    )
-                    .await?
-                }
+                None => persona_update(&client, &url, &id, fields, persona_file, no_connectors).await?,
             };
             print_json(&shown(client.personas_update(&id, &body).await, || url)?)
         }

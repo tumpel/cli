@@ -2134,6 +2134,7 @@ dependencies = [
  "jsonschema",
  "reqwest",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

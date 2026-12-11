@@ -20,6 +20,7 @@ mod triggers;
 
 use anyhow::{bail, Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand};
+use semver::Version;
 use serde::Serialize;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -374,37 +375,21 @@ enum PersonaCommand {
         persona_id: String,
     },
     /// Replace a persona with a `PersonaUpdate` JSON file, or change the parts its flags name; --persona-file replaces the whole file set.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention"])))]
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])))]
     Update {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
         /// The `PersonaUpdate` JSON file.
-        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention"])]
+        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])]
         file: Option<PathBuf>,
-        /// The new persona name; left out, the name stays.
-        #[arg(long)]
-        name: Option<String>,
-        /// The `secretSetId` of the secret set it runs on; left out, the set stays.
-        #[arg(long)]
-        secret_set_id: Option<String>,
         /// A persona file as `<path in the harness home>=<local file>`; repeat it for each file. Left out, the files stay.
         #[arg(long, value_name = "PATH=LOCAL")]
         persona_file: Vec<String>,
-        /// The `connectorId` of a connector every session of the persona reaches; repeat it for each connector. It replaces the whole list; left out, the list stays.
-        #[arg(long = "connector", value_name = "CONNECTOR_ID")]
-        connector: Vec<String>,
         /// Give the persona no connectors.
         #[arg(long, conflicts_with = "connector")]
         no_connectors: bool,
-        /// The memory in MiB of each box the persona's sessions boot, from 512 up to 65536; left out, the memory stays.
-        #[arg(long)]
-        box_memory_mib: Option<i32>,
-        /// The disk in MiB of each box the persona's sessions boot, from 32768 up to 262144; left out, the disk stays.
-        #[arg(long)]
-        box_disk_mib: Option<i32>,
-        /// What happens to a session's box after each turn: Off, Warm or Auto; left out, the mode stays.
-        #[arg(long, value_name = "Off|Warm|Auto")]
-        box_retention: Option<String>,
+        #[command(flatten)]
+        fields: PersonaPatchFields,
     },
     /// Change the persona fields its flags name; every other field and every file stays.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])))]
@@ -1564,6 +1549,42 @@ fn signed_in() -> Result<(CliCredentials, Client)> {
     Ok((credentials, client))
 }
 
+fn newer_cli_version<'a>(running: &str, released: impl IntoIterator<Item = &'a str>) -> Result<Option<Version>> {
+    let running = Version::parse(running).context("the running CLI version is invalid; reinstall the CLI")?;
+    let mut latest: Option<Version> = None;
+    for raw in released {
+        let candidate = Version::parse(raw).with_context(|| {
+            format!(
+                "the current release carries invalid CLI version {raw:?}; ask the operator to publish a valid release"
+            )
+        })?;
+        if latest.as_ref().is_none_or(|held| candidate > *held) {
+            latest = Some(candidate);
+        }
+    }
+    Ok(latest.filter(|latest| latest > &running))
+}
+
+async fn warn_on_version_skew() -> Result<()> {
+    let running = env!("TUMPEL_RELEASE_VERSION");
+    if running.starts_with("0.0.0-") {
+        return Ok(());
+    }
+    let (credentials, client) = signed_in()?;
+    let current = answered(client.releases_current().await, || {
+        format!("{}/v1/releases/current", credentials.endpoint)
+    })?;
+    let latest = newer_cli_version(running, current.clis.iter().map(|cli| cli.cli_version.as_ref()))?;
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    eprintln!(
+        "tumpel {running} is out of date; install {latest} with: curl -fsSL {}/v1/releases/install.sh | sh",
+        credentials.endpoint
+    );
+    Ok(())
+}
+
 const UNRECOGNISED_RESPONSE_EXIT: u8 = 3;
 static UPDATE_MESSAGE_PRINTED: AtomicBool = AtomicBool::new(false);
 
@@ -1891,6 +1912,22 @@ fn main() -> ExitCode {
         }
     };
     let outcome = runtime.block_on(async {
+        let local = matches!(
+            &cli.command,
+            Command::Login { .. }
+                | Command::Config {
+                    command: ConfigCommand::Validate { .. }
+                }
+        );
+        if !local {
+            match warn_on_version_skew().await {
+                Ok(()) => {}
+                Err(error) if error.is::<UnrecognisedResponse>() => return Err(error),
+                Err(error) => {
+                    eprintln!("tumpel: checking for a CLI update failed: {error:#}; the command will continue");
+                }
+            }
+        }
         match cli.command {
             Command::Login { endpoint, name } => login(endpoint, name).await,
             Command::Whoami => whoami().await,
@@ -2117,6 +2154,35 @@ mod tests {
     #[test]
     fn trigger_create_takes_a_file_alone() {
         assert!(parses(&["trigger", "create", "--file", "trigger.json"]));
+    }
+
+    #[test]
+    fn version_skew_uses_semver_order_and_ignores_older_or_equal_releases() {
+        assert_eq!(
+            newer_cli_version("0.3.0", ["0.3.0", "0.4.0-rc.1", "0.3.9"]).unwrap(),
+            Some(Version::parse("0.4.0-rc.1").unwrap())
+        );
+        assert_eq!(newer_cli_version("1.0.0", ["1.0.0-rc.44"]).unwrap(), None);
+        assert_eq!(newer_cli_version("1.0.0-rc.44", ["1.0.0-rc.44"]).unwrap(), None);
+        assert!(newer_cli_version("0.3.0", ["not-a-version"]).is_err());
+    }
+
+    #[test]
+    fn persona_update_takes_tumpel_mcp_as_a_change_and_conflicts_with_a_file() {
+        for value in ["true", "false"] {
+            assert!(parses(&["persona", "update", "p1", "--tumpel-mcp", value]));
+        }
+        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp"]));
+        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp", "yes"]));
+        assert!(!parses(&[
+            "persona",
+            "update",
+            "p1",
+            "--file",
+            "f.json",
+            "--tumpel-mcp",
+            "false"
+        ]));
     }
 
     #[test]
