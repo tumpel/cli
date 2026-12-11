@@ -26,9 +26,9 @@ pub async fn claude_setup(command: ClaudeSetupCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
-        ClaudeSetupCommand::Start { secret_set_id } => {
+        ClaudeSetupCommand::Start { secret_set_id, harness } => {
             let body = ClaudeSetupStart {
-                harness: None,
+                harness: harness.as_deref().map(str::parse).transpose()?,
                 secret_set_id: id("secretSetId", &secret_set_id)?,
             };
             print_json(&shown(client.claude_setups_start(&body).await, || {

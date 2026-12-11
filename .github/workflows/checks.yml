@@ -58,4 +58,9 @@ jobs:
         run: just check
 
       - if: steps.changes.outputs.code == 'true'
-        run: just test
+        name: Run Clippy
+        run: cargo clippy --profile ci --all-targets -- -D warnings
+
+      - if: steps.changes.outputs.code == 'true'
+        name: Run the Rust tests
+        run: cargo test --profile ci

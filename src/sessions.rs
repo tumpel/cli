@@ -75,11 +75,13 @@ fn session_parts<'a>(
     endpoint: &str,
 ) -> Result<(&'a EntityId, &'a Turn), crate::UnrecognisedResponse> {
     Ok(match session {
+        Session::QueuedSession(session) => (&session.session_id, &session.last_turn),
         Session::StartingSession(session) => (&session.session_id, &session.last_turn),
         Session::IdleSession(session) => (&session.session_id, &session.last_turn),
         Session::RunningSession(session) => (&session.session_id, &session.last_turn),
         Session::StoppingSession(session) => (&session.session_id, &session.last_turn),
         Session::StoppedSession(session) => (&session.session_id, &session.last_turn),
+        Session::SuspendedSession(session) => (&session.session_id, &session.last_turn),
         Session::ArchivedSession(session) => (&session.session_id, &session.last_turn),
         Session::FailedSession(session) => (&session.session_id, &session.last_turn),
         Session::UnknownSession(session) => (&session.session_id, &session.last_turn),

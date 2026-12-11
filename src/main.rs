@@ -42,6 +42,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the trigger create flags are the widest in the tree and the parsed command is never copied"
+)]
 enum Command {
     /// Sign this terminal in through a browser on any device.
     Login {
@@ -126,7 +130,7 @@ enum Command {
         #[command(subcommand)]
         command: SubscriptionCommand,
     },
-    /// Create, list, get, update, delete or test the triggers that start a session when a GitHub event matches them (Owner only to change).
+    /// Create, list, get, update, pause, resume, delete or test the triggers that start a session when a GitHub event, a connector webhook or a schedule time matches them (Owner only to change).
     Trigger {
         #[command(subcommand)]
         command: TriggerCommand,
@@ -176,7 +180,7 @@ enum Command {
         #[command(subcommand)]
         command: PrebuildTemplateCommand,
     },
-    /// Mint a Claude subscription token into a secret set from a short-lived box, without installing Claude Code.
+    /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
         #[command(subcommand)]
         command: ClaudeSetupCommand,
@@ -800,7 +804,7 @@ enum SessionCommand {
     },
     /// List your sessions.
     List {
-        /// Only sessions in this state: Starting, Idle, Running, Stopping, Stopped or Archived.
+        /// Only sessions in this state: Queued, Starting, Idle, Running, Stopping, Stopped or Archived.
         #[arg(long)]
         state: Option<String>,
         /// Only sessions on this host.
@@ -829,6 +833,7 @@ enum TriggerCommand {
     },
     /// Create a trigger that runs as you, from a `TriggerCreate` JSON file or from its flags.
     #[command(group(ArgGroup::new("input").required(true).args(["file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["file"])))]
     Create {
         /// The `TriggerCreate` JSON file.
         #[arg(long, conflicts_with = "TriggerFields")]
@@ -869,19 +874,33 @@ enum TriggerCommand {
         #[arg(long)]
         prompt_file: Option<PathBuf>,
     },
+    /// Pause a schedule so it holds no next run and fires nothing, until tumpel trigger resume.
+    Pause {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
+    /// Resume a paused schedule from now: a Cron schedule at its next matching minute, an At schedule at its time or at once if that is past.
+    Resume {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
     /// Delete a trigger; the sessions it started stay.
     Delete {
         /// The `triggerId` that tumpel trigger list prints.
         trigger_id: String,
     },
-    /// Match a stored trigger, or a `TriggerCreate` JSON file before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
-    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file"])))]
+    /// Match a stored trigger, or a `TriggerCreate` JSON file or the create flags before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
+    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["trigger_id", "file"])))]
     Test {
         /// The `triggerId` that tumpel trigger list prints.
+        #[arg(conflicts_with = "TriggerFields")]
         trigger_id: Option<String>,
         /// The `TriggerCreate` JSON file.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "TriggerFields")]
         file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<TriggerFields>,
         /// The webhook payload as JSON, such as one copied from the recent deliveries in your GitHub settings.
         #[arg(long)]
         payload_file: PathBuf,
@@ -891,32 +910,50 @@ enum TriggerCommand {
 #[derive(Args)]
 struct TriggerFields {
     /// The trigger name, unique in the tenant.
-    #[arg(long, required = false, required_unless_present = "file")]
+    #[arg(long, required = false, required_unless_present = "given")]
     name: String,
-    /// Where the events come from: GitHub.
-    #[arg(long, required = false, required_unless_present = "file")]
-    source: String,
-    /// The event type: `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`.
-    #[arg(long, required = false, required_unless_present = "file")]
-    event: String,
+    /// Where the events come from: GitHub. Leave it out with --connector, --cron or --at.
+    #[arg(long, required_unless_present_any = ["given", "connector", "cron", "at"], conflicts_with_all = ["connector", "cron", "at"])]
+    source: Option<String>,
+    /// The `connectorId` whose webhook events it listens to, in place of --source; tumpel connector get shows its event catalog.
+    #[arg(long, conflicts_with_all = ["cron", "at"])]
+    connector: Option<String>,
+    /// The event type: for GitHub `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`; with --connector an event from the connector's catalog, such as `answer.posted`. Leave it out with --cron or --at.
+    #[arg(long, required = false, required_unless_present_any = ["given", "cron", "at"], conflicts_with_all = ["cron", "at"])]
+    event: Option<String>,
     /// A condition as `<field>=<value>`, such as `action=closed`, the field a dotted path into the payload. Repeat a field to match any of its values; conditions on different fields must all hold. Left out, every event of the type matches.
-    #[arg(long = "where", value_name = "FIELD=VALUE")]
+    #[arg(long = "where", value_name = "FIELD=VALUE", conflicts_with_all = ["cron", "at"])]
     condition: Vec<String>,
-    /// The `personaId` of every session it starts, or with --session-id that session's persona; tumpel persona list prints it.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// A five-field cron expression, such as `0 7 * * 1-5`, the trigger fires a prompt at every minute it matches, read in --time-zone. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["at", "source", "connector", "event", "condition"])]
+    cron: Option<String>,
+    /// The IANA time zone the cron expression is read in, such as Europe/Amsterdam. Left out, the expression is read in UTC.
+    #[arg(long, requires = "cron")]
+    time_zone: Option<String>,
+    /// The time the trigger fires a prompt once at, such as 2026-12-10T07:00:00Z; a time already past fires at once. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["cron", "source", "connector", "event", "condition"])]
+    at: Option<String>,
+    /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
+    #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
-    /// The model of every session it starts, or with --session-id that session's model; one the persona's harness runs.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
+    #[arg(long, required = false, required_unless_present = "given")]
     model: String,
-    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`.
-    #[arg(long, required_unless_present_any = ["prompt_file", "file"], conflicts_with = "prompt_file")]
+    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
+    #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
     /// A file holding the prompt.
     #[arg(long)]
     prompt_file: Option<PathBuf>,
     /// The `sessionId` or name of the session each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
-    #[arg(long)]
+    #[arg(long, visible_alias = "session")]
     session_id: Option<String>,
+    /// The `sessionId` or name of the session a started session takes over from, with --cron or --at; the new session reads the old transcript itself from a link in its prompt.
+    #[arg(long, value_name = "SESSION", conflicts_with_all = ["session_id", "source", "connector"])]
+    handover_from: Option<String>,
+    /// With --connector, --cron or --at and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
+    #[arg(long, conflicts_with_all = ["session_id", "source"])]
+    repository: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -1210,10 +1247,13 @@ enum VibeCommand {
 
 #[derive(Subcommand)]
 enum ClaudeSetupCommand {
-    /// Start a box that runs claude setup-token; read it with get until it shows the sign-in URL.
+    /// Start a sign-in. Read the setup with get until it shows the sign-in URL.
     Start {
-        /// The `secretSetId` tumpel secret-set list prints; the token lands there as `CLAUDE_CODE_OAUTH_TOKEN`.
+        /// The `secretSetId` tumpel secret-set list prints.
         secret_set_id: String,
+        /// The harness to sign in to. Defaults to `ClaudeCode`.
+        #[arg(long, value_parser = ["ClaudeCode", "Codex", "Antigravity"])]
+        harness: Option<String>,
     },
     /// Show the running Claude setup of one secret set, if any, to resume it.
     List {

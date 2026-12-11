@@ -107,12 +107,7 @@ The plugin starts in interactive sessions only.
 
 ## Development
 
-Install [just](https://github.com/casey/just), then run:
-
-```sh
-just check
-just test
-```
+Install [just](https://github.com/casey/just) and run `just check` to check comments, secrets and formatting. Push a branch and read the Rust check results on the pull request.
 
 ## Licence
 
