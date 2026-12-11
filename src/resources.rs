@@ -1,8 +1,8 @@
 use crate::sessions::{parsed, retention};
 use crate::tenant_config;
 use crate::{
-    answered, print_json, shown, signed_in, HarnessCommand, PersonaCommand, PersonaFields, PersonaFileChange,
-    PersonaPatchFields, SecretMemberCommand, SecretSetCommand,
+    answered, print_json, response, shown, signed_in, ApiResponse, HarnessCommand, PersonaCommand, PersonaFields,
+    PersonaFileChange, PersonaPatchFields, SecretMemberCommand, SecretSetCommand,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
@@ -10,14 +10,14 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, HostLabel, HostLabels, HostLabelsPatch, InlinePersonaFile, InlinePersonaFileSource,
-    PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch,
-    PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate,
-    SecretSetPatch, SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind,
-    StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind,
-    SupervisorUpdateLatestStep, SupervisorUpdatePhase,
+    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostUsage, InlinePersonaFile,
+    InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite, PersonaPatch,
+    PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind,
+    SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText, SecretValue, SecretVariableValue,
+    SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue,
+    SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
 };
-use tumpel_api::Client;
+use tumpel_api::{Client, ClientInfo};
 
 pub fn entity_id(raw: &str, what: &str) -> Result<EntityId> {
     raw.to_string()
@@ -45,7 +45,7 @@ fn harness(raw: &str) -> Result<Harness> {
 }
 
 fn secrets_from_env(secret_set: &ConfigSecretSet) -> Result<Vec<SecretValue>> {
-    let values = tenant_config::secret_values([secret_set], |name| std::env::var(name).ok());
+    let values = tenant_config::secret_values([secret_set], |name| std::env::var(name).ok())?;
     tenant_config::with_values(secret_set, &values)
 }
 
@@ -110,55 +110,53 @@ async fn persona_create(
         harness: harness(&fields.harness)?,
         name: parsed("--name", &fields.name)?,
         secret_set_id: entity_id(&fields.secret_set_id, "secret set")?,
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp.then_some(true),
     })
 }
 
-struct PersonaChange {
-    name: Option<String>,
-    secret_set_id: Option<String>,
+async fn persona_update(
+    client: &Client,
+    url: &str,
+    id: &EntityId,
+    fields: PersonaPatchFields,
     persona_file: Vec<String>,
-    connector: Vec<String>,
     no_connectors: bool,
-    box_memory_mib: Option<i32>,
-    box_disk_mib: Option<i32>,
-    box_retention: Option<String>,
-    tumpel_mcp: Option<bool>,
-}
-
-async fn persona_update(client: &Client, url: &str, id: &EntityId, change: PersonaChange) -> Result<PersonaUpdate> {
-    let PersonaChange {
+) -> Result<PersonaUpdate> {
+    let PersonaPatchFields {
         name,
         secret_set_id,
-        persona_file,
         connector,
-        no_connectors,
         box_memory_mib,
         box_disk_mib,
         box_retention,
         tumpel_mcp,
-    } = change;
+    } = fields;
     let current = answered(client.personas_get(id).await, || url.to_string())?;
     let files = if persona_file.is_empty() {
         current
             .files
             .into_iter()
-            .map(|held| match held {
-                PersonaFile::InlinePersonaFileRead(held) => InlinePersonaFile {
-                    content: held.content,
-                    path: held.path,
-                    source: InlinePersonaFileSource::Inline,
-                }
-                .into(),
-                PersonaFile::StoredPersonaFileRead(held) => StoredPersonaFile {
-                    digest: held.digest,
-                    path: held.path,
-                    size_bytes: held.size_bytes,
-                    source: StoredPersonaFileSource::Stored,
-                }
-                .into(),
+            .map(|held| {
+                Ok(match held {
+                    PersonaFile::InlinePersonaFileRead(held) => InlinePersonaFile {
+                        content: held.content,
+                        path: held.path,
+                        source: InlinePersonaFileSource::Inline,
+                    }
+                    .into(),
+                    PersonaFile::StoredPersonaFileRead(held) => StoredPersonaFile {
+                        digest: held.digest,
+                        path: held.path,
+                        size_bytes: held.size_bytes,
+                        source: StoredPersonaFileSource::Stored,
+                    }
+                    .into(),
+                    PersonaFile::Unrecognised(_) => return Err(crate::unrecognised_response(url).into()),
+                })
             })
-            .collect()
+            .collect::<Result<_>>()?
     } else {
         persona_files(client, &persona_file, "tumpel persona update").await?
     };
@@ -176,7 +174,9 @@ async fn persona_update(client: &Client, url: &str, id: &EntityId, change: Perso
         connector_ids,
         files,
         name: name.map_or(Ok(current.name), |name| parsed("--name", &name))?,
-        secret_set_id: secret_set_id.map_or(Ok(current.secret_set_id), |raw| entity_id(&raw, "secret set"))?,
+        secret_set_id: secret_set_id.map(|raw| entity_id(&raw, "secret set")).transpose()?,
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: Some(tumpel_mcp.unwrap_or(current.tumpel_mcp)),
     })
 }
@@ -192,6 +192,8 @@ fn persona_patch(fields: PersonaPatchFields) -> Result<PersonaPatch> {
             .secret_set_id
             .map(|raw| entity_id(&raw, "secret set"))
             .transpose()?,
+        secret_set_ids: Vec::new(),
+        tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp,
     })
 }
@@ -220,7 +222,7 @@ async fn persona_file_patch(client: &Client, change: PersonaFileChange) -> Resul
     }
     Ok(EditPersonaFilePatch {
         kind: EditPersonaFilePatchKind::Edit,
-        new_text: new_text.unwrap_or_default(),
+        new_text: parsed("--new-text", &new_text.unwrap_or_default())?,
         old_text: parsed("--old-text", &old_text.unwrap_or_default())?,
         path: parsed("--edit", &edit.unwrap_or_default())?,
     }
@@ -230,7 +232,7 @@ async fn persona_file_patch(client: &Client, change: PersonaFileChange) -> Resul
 fn kept_members(secret_set: &ConfigSecretSet) -> Result<Vec<SecretMemberUpdate>> {
     tenant_config::with_kept_values(
         secret_set,
-        &tenant_config::secret_values([secret_set], |name| std::env::var(name).ok()),
+        &tenant_config::secret_values([secret_set], |name| std::env::var(name).ok())?,
     )
 }
 
@@ -248,20 +250,146 @@ fn secret_set_patch(file: Option<PathBuf>, name: Option<String>) -> Result<Secre
     })
 }
 
-pub async fn host_get(host_id: String) -> Result<()> {
-    let (credentials, client) = signed_in()?;
-    let id = entity_id(&host_id, "host")?;
-    let host = answered(client.hosts_get(&id).await, || {
-        format!("{}/v1/hosts/{host_id}", credentials.endpoint)
-    })?;
-    print_json(&host)?;
-    if let SupervisorUpdateLatestStep::StepReported(reported) = &host.supervisor_update_step {
-        if reported.step.phase == SupervisorUpdatePhase::Staged {
-            eprintln!(
-                "Update to {} staged, waiting for {} boxes",
-                *reported.step.release_version, reported.step.boxes_running
-            );
+struct Admission {
+    budget_mib: i64,
+    percent: i32,
+    applies: bool,
+}
+
+impl Admission {
+    fn new(base_mib: i64, percent: i32, applies: bool) -> Self {
+        let budget_mib = if applies {
+            base_mib * (100 + i64::from(percent)) / 100
+        } else {
+            base_mib
+        };
+        Self {
+            budget_mib,
+            percent,
+            applies,
         }
+    }
+
+    fn fitting(&self, held_mib: i64, size_mib: i64) -> i64 {
+        (self.budget_mib - held_mib).max(0) / size_mib
+    }
+}
+
+impl std::fmt::Display for Admission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}% oversubscription", self.percent)?;
+        if !self.applies {
+            write!(f, "; it applies once the host's supervisor is updated")?;
+        }
+        Ok(())
+    }
+}
+
+fn admissions(usage: &HostUsage, memory_percent: i32, disk_percent: i32, negotiated: i32) -> (Admission, Admission) {
+    (
+        Admission::new(usage.memory_budget_mib, memory_percent, negotiated >= 43),
+        Admission::new(usage.disk_budget_mib, disk_percent, negotiated >= 44),
+    )
+}
+
+fn host_capacity(name: &str, usage: &HostUsage, memory_percent: i32, disk_percent: i32, negotiated: i32) -> String {
+    let (memory, disk) = admissions(usage, memory_percent, disk_percent, negotiated);
+    format!(
+        "{name}: memory {} of {} MiB admission budget held ({} MiB budget, {memory}), about {} more 2 GiB or {} more 4 GiB boxes fit (estimate); disk {} of {} MiB admission budget held ({} MiB budget, {disk}), {} more 32 GiB box disks fit (reservation estimate)",
+        usage.memory_held_mib,
+        memory.budget_mib,
+        usage.memory_budget_mib,
+        memory.fitting(usage.memory_held_mib, 2048),
+        memory.fitting(usage.memory_held_mib, 4096),
+        usage.disk_held_mib,
+        disk.budget_mib,
+        usage.disk_budget_mib,
+        disk.fitting(usage.disk_held_mib, 32768),
+    )
+}
+
+fn capacity(host: &Host) -> Option<String> {
+    match host {
+        Host::OnlineHost(host) => Some(host_capacity(
+            &host.name,
+            &host.usage,
+            host.memory_oversubscription_percent,
+            host.disk_oversubscription_percent,
+            host.negotiated_channel_protocol,
+        )),
+        Host::DegradedHost(host) => Some(host_capacity(
+            &host.name,
+            &host.usage,
+            host.memory_oversubscription_percent,
+            host.disk_oversubscription_percent,
+            host.negotiated_channel_protocol,
+        )),
+        Host::OfflineHost(_) | Host::Unrecognised(_) => None,
+    }
+}
+
+fn staged_update(host: &Host) -> Option<String> {
+    let step = match host {
+        Host::OnlineHost(host) => &host.supervisor_update_step,
+        Host::DegradedHost(host) => &host.supervisor_update_step,
+        Host::OfflineHost(host) => &host.supervisor_update_step,
+        Host::Unrecognised(_) => return None,
+    };
+    let SupervisorUpdateLatestStep::StepReported(reported) = step else {
+        return None;
+    };
+    if reported.step.phase != SupervisorUpdatePhase::Staged {
+        return None;
+    }
+    Some(format!(
+        "Update to {} staged, waiting for {} boxes",
+        *reported.step.release_version, reported.step.boxes_running
+    ))
+}
+
+pub async fn host_list(client: &Client) -> Result<()> {
+    let listed = response(client.hosts_list().await, || format!("{}/v1/hosts", client.baseurl()))?;
+    let notes: Vec<String> = match &listed {
+        ApiResponse::Answer(hosts) => hosts.iter().filter_map(capacity).collect(),
+        ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
+    };
+    print_json(&listed.shown()?)?;
+    for note in notes {
+        eprintln!("{note}");
+    }
+    Ok(())
+}
+
+pub async fn host_patch(
+    client: &Client,
+    host_id: String,
+    name: Option<String>,
+    memory_oversubscription_percent: Option<i32>,
+    disk_oversubscription_percent: Option<i32>,
+) -> Result<()> {
+    let id = entity_id(&host_id, "host")?;
+    let body = HostPatch {
+        name: name.map(|name| parsed("--name", &name)).transpose()?,
+        memory_oversubscription_percent,
+        disk_oversubscription_percent,
+    };
+    print_json(&shown(client.hosts_patch(&id, &body).await, || {
+        format!("{}/v1/hosts/{host_id}", client.baseurl())
+    })?)
+}
+
+pub async fn host_get(client: &Client, host_id: String) -> Result<()> {
+    let id = entity_id(&host_id, "host")?;
+    let host = response(client.hosts_get(&id).await, || {
+        format!("{}/v1/hosts/{host_id}", client.baseurl())
+    })?;
+    let notes: Vec<String> = match &host {
+        ApiResponse::Answer(host) => capacity(host).into_iter().chain(staged_update(host)).collect(),
+        ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
+    };
+    print_json(&host.shown()?)?;
+    for note in notes {
+        eprintln!("{note}");
     }
     Ok(())
 }
@@ -355,39 +483,15 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
         PersonaCommand::Update {
             persona_id,
             file,
-            name,
-            secret_set_id,
             persona_file,
-            connector,
             no_connectors,
-            box_memory_mib,
-            box_disk_mib,
-            box_retention,
-            tumpel_mcp,
+            fields,
         } => {
             let id = entity_id(&persona_id, "persona")?;
             let url = format!("{endpoint}/v1/personas/{persona_id}");
             let body = match file {
                 Some(file) => read_json(&file, "PersonaUpdate")?,
-                None => {
-                    persona_update(
-                        &client,
-                        &url,
-                        &id,
-                        PersonaChange {
-                            name,
-                            secret_set_id,
-                            persona_file,
-                            connector,
-                            no_connectors,
-                            box_memory_mib,
-                            box_disk_mib,
-                            box_retention,
-                            tumpel_mcp,
-                        },
-                    )
-                    .await?
-                }
+                None => persona_update(&client, &url, &id, fields, persona_file, no_connectors).await?,
             };
             print_json(&shown(client.personas_update(&id, &body).await, || url)?)
         }
@@ -533,7 +637,46 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::stdin_value;
+    use super::{admissions, host_capacity, stdin_value};
+    use tumpel_api::types::HostUsage;
+
+    #[test]
+    fn admissions_raise_memory_from_channel_43_and_disk_from_channel_44() {
+        let usage = HostUsage {
+            load_average: 1.0,
+            memory_available_mib: 34787,
+            memory_budget_mib: 36130,
+            memory_held_mib: 34816,
+            disk_budget_mib: 380_000,
+            disk_held_mib: 360_448,
+            suspended_disk_mib: None,
+        };
+        for (negotiated, memory_budget, disk_budget) in
+            [(42, 36130, 380_000), (43, 45162, 380_000), (44, 45162, 760_000)]
+        {
+            let (memory, disk) = admissions(&usage, 25, 100, negotiated);
+            assert_eq!(
+                (memory.budget_mib, disk.budget_mib),
+                (memory_budget, disk_budget),
+                "channel {negotiated}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_capacity_labels_box_disks_a_reservation_estimate() {
+        let usage = HostUsage {
+            load_average: 1.0,
+            memory_available_mib: 34787,
+            memory_budget_mib: 36130,
+            memory_held_mib: 34816,
+            disk_budget_mib: 380_000,
+            disk_held_mib: 360_448,
+            suspended_disk_mib: None,
+        };
+        assert!(host_capacity("tumpel-host", &usage, 25, 100, 44)
+            .ends_with("12 more 32 GiB box disks fit (reservation estimate)"));
+    }
 
     #[test]
     fn stdin_value_drops_one_trailing_newline_and_refuses_an_empty_value() {

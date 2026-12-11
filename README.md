@@ -32,6 +32,25 @@ tumpel whoami
 
 `tumpel --help` lists every command.
 
+## Sessions
+
+Pass `--spine-item <URL>` to `tumpel session start` to link the session to a tracker item. Use an HTTPS URL of at most 2,048 bytes with no username or password.
+
+Each session has a `sessionId`, a UUID, and a friendly name of two lower-case words joined by one space, such as `wise owl`. The control plane draws the name at random when the session starts. No two sessions of a tenant that are not archived share a name. An archived session loses its name, and a later session may take it. A session without a name shows its `sessionId` in its place.
+
+`tumpel session list`, `tumpel session get` and `tumpel session start` print the session JSON on stdout and, on stderr, one line per session with its name beside its `sessionId`:
+
+```text
+wise owl (b7b0a2d1-e289-4871-bf74-580468420203)
+```
+
+Every command that takes a `sessionId` also takes the name. A name matches without regard to case. Quote it, because it contains a space:
+
+```sh
+tumpel session get "wise owl"
+tumpel turn send "Wise Owl" --prompt "Run the tests"
+```
+
 ## Claude Code plugin
 
 The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
@@ -45,12 +64,12 @@ The plugin starts in interactive sessions only.
 
 ## Development
 
-```sh
-npm install
-npm run check
-npm test
-```
+Install [just](https://github.com/casey/just) and run `just check` to check comments, secrets and formatting. Push a branch and read the Rust check results on the pull request.
 
 ## Licence
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
+
+## Server compatibility
+
+The CLI prints one update message when the server sends a response it does not recognise. Printable JSON still appears on stdout. When the command cannot continue, it exits with code 3; other command failures use code 1 and argument errors use code 2.

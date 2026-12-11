@@ -1,5 +1,9 @@
 {
   "name": "tumpel-cli",
-  "onCreateCommand": "cargo fetch --locked",
-  "updateContentCommand": "cargo build --all-targets --locked && cargo clippy --all-targets --locked -- -D warnings"
+  "features": {
+    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {
+      "version": "1.59.0"
+    }
+  },
+  "onCreateCommand": "cargo fetch --locked"
 }

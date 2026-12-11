@@ -1,12 +1,15 @@
 use crate::resources::read_json;
-use crate::sessions::{id, parsed};
+use crate::sessions::{id, parsed, resolve_session};
 use crate::{answered, print_json, shown, signed_in, TriggerCommand, TriggerFields};
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
 use tumpel_api::types::{
-    DraftTriggerTest, DraftTriggerTestKind, GitHubTriggerSource, Prompt, StoredTriggerTest, StoredTriggerTestKind,
-    TriggerCondition, TriggerCreate, TriggerPatch, TriggerSource, TriggerTest,
+    AtSchedule, AtScheduleKind, ConnectorTriggerSource, ConnectorTriggerSourceKind, CreateScheduleTriggerSource,
+    CreateScheduleTriggerSourceKind, CronSchedule, CronScheduleKind, DraftTriggerTest, DraftTriggerTestKind,
+    GitHubTriggerSource, Prompt, StoredTriggerTest, StoredTriggerTestKind, TriggerCondition, TriggerCreate,
+    TriggerHandover, TriggerPatch, TriggerTest,
 };
+use tumpel_api::Client;
 
 fn grouped(wheres: &[String]) -> Result<Vec<(String, Vec<String>)>> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -37,13 +40,12 @@ fn conditions(wheres: &[String]) -> Result<Vec<TriggerCondition>> {
         .collect()
 }
 
-fn source(kind: &str, event: &str, wheres: &[String]) -> Result<TriggerSource> {
+fn source(kind: &str, event: &str, wheres: &[String]) -> Result<GitHubTriggerSource> {
     Ok(GitHubTriggerSource {
         conditions: conditions(wheres)?,
         event: parsed("--event", event)?,
         kind: parsed("--source", kind)?,
-    }
-    .into())
+    })
 }
 
 fn prompt(text: Option<String>, file: Option<PathBuf>) -> Result<Option<Prompt>> {
@@ -54,17 +56,84 @@ fn prompt(text: Option<String>, file: Option<PathBuf>) -> Result<Option<Prompt>>
     text.map(|text| parsed("--prompt", &text)).transpose()
 }
 
-fn trigger_create(file: Option<PathBuf>, fields: Option<TriggerFields>) -> Result<TriggerCreate> {
-    let Some(fields) = fields else {
-        return read_json(&file.unwrap_or_default(), "TriggerCreate");
+async fn trigger_create(
+    client: &Client,
+    endpoint: &str,
+    file: Option<PathBuf>,
+    fields: Option<TriggerFields>,
+) -> Result<TriggerCreate> {
+    let mut body = match fields {
+        None => read_json(&file.unwrap_or_default(), "TriggerCreate")?,
+        Some(fields) => {
+            let repository = fields
+                .repository
+                .as_deref()
+                .map(|value| parsed("--repository", value))
+                .transpose()?;
+            let when = match (fields.cron.as_deref(), fields.at.as_deref()) {
+                (Some(expression), None) => Some(
+                    CronSchedule {
+                        expression: parsed("--cron", expression)?,
+                        kind: CronScheduleKind::Cron,
+                        time_zone: parsed("--time-zone", fields.time_zone.as_deref().unwrap_or("UTC"))?,
+                    }
+                    .into(),
+                ),
+                (None, Some(at)) => Some(
+                    AtSchedule {
+                        at: parsed("--at", at)?,
+                        kind: AtScheduleKind::At,
+                    }
+                    .into(),
+                ),
+                _ => None,
+            };
+            TriggerCreate {
+                handover: fields
+                    .handover_from
+                    .as_deref()
+                    .map(|from| id("--handover-from", from).map(|session_id| TriggerHandover { session_id }))
+                    .transpose()?,
+                model: parsed("--model", &fields.model)?,
+                name: parsed("--name", &fields.name)?,
+                persona_id: id("--persona-id", &fields.persona_id)?,
+                prompt: prompt(fields.prompt, fields.prompt_file)?
+                    .ok_or_else(|| anyhow!("pass --prompt or --prompt-file"))?,
+                session_id: fields.session_id.map(|value| id("--session-id", &value)).transpose()?,
+                source: match (when, &fields.connector) {
+                    (Some(when), _) => CreateScheduleTriggerSource {
+                        kind: CreateScheduleTriggerSourceKind::Schedule,
+                        repository,
+                        when,
+                    }
+                    .into(),
+                    (None, Some(connector)) => ConnectorTriggerSource {
+                        conditions: conditions(&fields.condition)?,
+                        connector_id: id("--connector", connector)?,
+                        event: parsed("--event", fields.event.as_deref().unwrap_or_default())?,
+                        kind: ConnectorTriggerSourceKind::Connector,
+                        repository,
+                    }
+                    .into(),
+                    (None, None) => source(
+                        &fields.source.unwrap_or_default(),
+                        fields.event.as_deref().unwrap_or_default(),
+                        &fields.condition,
+                    )?
+                    .into(),
+                },
+            }
+        }
     };
-    Ok(TriggerCreate {
-        model: parsed("--model", &fields.model)?,
-        name: parsed("--name", &fields.name)?,
-        persona_id: id("--persona-id", &fields.persona_id)?,
-        prompt: prompt(fields.prompt, fields.prompt_file)?.ok_or_else(|| anyhow!("pass --prompt or --prompt-file"))?,
-        source: source(&fields.source, &fields.event, &fields.condition)?,
-    })
+    if let Some(session) = &body.session_id {
+        body.session_id = Some(resolve_session(client, endpoint, "--session-id", session).await?);
+    }
+    if let Some(handover) = &body.handover {
+        body.handover = Some(TriggerHandover {
+            session_id: resolve_session(client, endpoint, "--handover-from", &handover.session_id).await?,
+        });
+    }
+    Ok(body)
 }
 
 pub async fn trigger(command: TriggerCommand) -> Result<()> {
@@ -79,7 +148,7 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
             })?)
         }
         TriggerCommand::Create { file, fields } => {
-            let body = trigger_create(file, fields)?;
+            let body = trigger_create(&client, &credentials.endpoint, file, fields).await?;
             print_json(&shown(client.triggers_create(&body).await, || url)?)
         }
         TriggerCommand::Update {
@@ -104,12 +173,24 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
                     prompt: prompt(text, prompt_file)?,
                     source: kind
                         .zip(event)
-                        .map(|(kind, event)| source(&kind, &event, &condition))
+                        .map(|(kind, event)| source(&kind, &event, &condition).map(Into::into))
                         .transpose()?,
                 },
             };
             print_json(&shown(client.triggers_update(&trigger, &body).await, || {
                 format!("{url}/{trigger_id}")
+            })?)
+        }
+        TriggerCommand::Pause { trigger_id } => {
+            let trigger = id("triggerId", &trigger_id)?;
+            print_json(&shown(client.triggers_pause(&trigger).await, || {
+                format!("{url}/{trigger_id}/pause")
+            })?)
+        }
+        TriggerCommand::Resume { trigger_id } => {
+            let trigger = id("triggerId", &trigger_id)?;
+            print_json(&shown(client.triggers_resume(&trigger).await, || {
+                format!("{url}/{trigger_id}/resume")
             })?)
         }
         TriggerCommand::Delete { trigger_id } => {
@@ -121,6 +202,7 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
         TriggerCommand::Test {
             trigger_id,
             file,
+            fields,
             payload_file,
         } => {
             let payload = read_json(&payload_file, "TriggerPayload")?;
@@ -134,7 +216,7 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
                 None => DraftTriggerTest {
                     kind: DraftTriggerTestKind::Draft,
                     payload,
-                    trigger: read_json(&file.unwrap_or_default(), "TriggerCreate")?,
+                    trigger: trigger_create(&client, &credentials.endpoint, file, fields).await?,
                 }
                 .into(),
             };

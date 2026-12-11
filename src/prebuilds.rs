@@ -14,13 +14,11 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
         PrebuildCommand::Start {
             repository,
             persona_id,
-            provider,
             rebuild,
         } => {
             let body = PrebuildStart {
                 repository: parsed("--repository", &repository)?,
                 persona_id: id("--persona-id", &persona_id)?,
-                provider: parsed("--provider", &provider)?,
                 rebuild: Some(rebuild),
             };
             print_json(&shown(client.prebuilds_start(&body).await, || {

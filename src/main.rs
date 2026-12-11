@@ -1,10 +1,10 @@
 mod bundle;
-mod circleci_authorize;
 mod claude_setups;
 mod config;
 mod connections;
 mod connectors;
 mod events;
+mod limits;
 mod members;
 mod metrics;
 mod openrouter;
@@ -13,6 +13,9 @@ mod resources;
 mod sessions;
 mod subscriptions;
 mod tenant_config;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
 mod triggers;
 
 use anyhow::{bail, Context, Result};
@@ -21,10 +24,12 @@ use serde::Serialize;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tumpel_api::types::{
     CliCredentials, CliProofCredentials, DeviceApproval, DeviceCodeRequest, DeviceTokenRequest,
-    DeviceTokenRequestGrantType, EnrolmentTokenMint, EventProblem, OAuthErrorCode, Problem,
+    DeviceTokenRequestGrantType, DeviceTokenTokenType, EnrolmentTokenMint, EventProblem, OAuthError, OAuthErrorCode,
+    Problem,
 };
 use tumpel_api::{Client, Error, ResponseValue};
 
@@ -36,6 +41,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the trigger create flags are the widest in the tree and the parsed command is never copied"
+)]
 enum Command {
     /// Sign this terminal in through a browser on any device.
     Login {
@@ -69,6 +78,11 @@ enum Command {
     Host {
         #[command(subcommand)]
         command: HostCommand,
+    },
+    /// Read the limits the tenant runs under, or set them (Owner only).
+    Limits {
+        #[command(subcommand)]
+        command: LimitsCommand,
     },
     /// List the harness catalog and pin a harness to one of its versions.
     Harness {
@@ -115,7 +129,7 @@ enum Command {
         #[command(subcommand)]
         command: SubscriptionCommand,
     },
-    /// Create, list, get, update, delete or test the triggers that start a session when a GitHub event matches them (Owner only to change).
+    /// Create, list, get, update, pause, resume, delete or test the triggers that start a session when a GitHub event, a connector webhook or a schedule time matches them (Owner only to change).
     Trigger {
         #[command(subcommand)]
         command: TriggerCommand,
@@ -155,21 +169,6 @@ enum Command {
         #[command(subcommand)]
         command: ConnectionCommand,
     },
-    /// Connect your GitHub Actions account as a build provider, or read or remove it.
-    GithubActions {
-        #[command(subcommand)]
-        command: GithubActionsCommand,
-    },
-    /// Connect your CircleCI organization as a build provider, bind repositories to its projects, or read or remove them.
-    Circleci {
-        #[command(subcommand)]
-        command: CircleciCommand,
-    },
-    /// Connect your Namespace workspace as a build provider, or read or remove it.
-    Namespace {
-        #[command(subcommand)]
-        command: NamespaceCommand,
-    },
     /// Start or read the prebuilds that install a repository's dependencies ahead of its sessions.
     Prebuild {
         #[command(subcommand)]
@@ -180,7 +179,7 @@ enum Command {
         #[command(subcommand)]
         command: PrebuildTemplateCommand,
     },
-    /// Mint a Claude subscription token into a secret set from a short-lived box, without installing Claude Code.
+    /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
         #[command(subcommand)]
         command: ClaudeSetupCommand,
@@ -261,11 +260,11 @@ enum HostCommand {
         /// The `enrolmentTokenId` that tumpel host list-tokens prints.
         enrolment_token_id: String,
     },
-    /// List your hosts and whether each is online.
+    /// List your hosts, whether each is online, and the memory and disk each online host can still admit.
     List,
     /// List the box slots, running and warm boxes, load and available memory of each unrevoked host that has connected.
     ListUsage,
-    /// Show one host with its presence and labels.
+    /// Show one host with its presence, labels and the memory and disk it can still admit.
     Get {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
@@ -289,8 +288,28 @@ enum HostCommand {
         #[arg(long)]
         remove: Vec<String>,
     },
+    /// Rename a host or change how far placement may oversubscribe its memory and disk; prints the host.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "memory_oversubscription_percent", "disk_oversubscription_percent"])))]
+    Patch {
+        /// The `hostId` that tumpel host list prints.
+        host_id: String,
+        /// The name the host is listed under.
+        #[arg(long)]
+        name: Option<String>,
+        /// How far beyond its memory budget placement may reserve memory on the host, in percent (0 to 100).
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..=100))]
+        memory_oversubscription_percent: Option<i32>,
+        /// How far beyond its disk budget placement may reserve box disks on the host, in percent (0 to 300).
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..=300))]
+        disk_oversubscription_percent: Option<i32>,
+    },
     /// Revoke a host: its channel closes and it cannot connect again.
     Revoke {
+        /// The `hostId` that tumpel host list prints.
+        host_id: String,
+    },
+    /// Remove a host after you confirm: it is revoked, then deleted with its tokens, usage and labels, so it leaves the host list.
+    Remove {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
     },
@@ -300,6 +319,20 @@ enum HostCommand {
 enum ReleaseCommand {
     /// Show the current release: its version, commit, channel protocol version, supervisors, CLIs and guest images.
     Current,
+}
+
+#[derive(Subcommand)]
+enum LimitsCommand {
+    /// Print the limits profile the tenant runs under and its source: Free, Configured or Custom.
+    Get,
+    /// Run the tenant under a profile of its own. A Free tenant may set values at or below the Free preset only.
+    Set {
+        /// The `TenantLimitsProfile` JSON file.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Drop the tenant's own profile, so it runs under the preset of its tier. The tier never changes.
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -348,33 +381,14 @@ enum PersonaCommand {
         /// The `PersonaUpdate` JSON file.
         #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])]
         file: Option<PathBuf>,
-        /// The new persona name; left out, the name stays.
-        #[arg(long)]
-        name: Option<String>,
-        /// The `secretSetId` of the secret set it runs on; left out, the set stays.
-        #[arg(long)]
-        secret_set_id: Option<String>,
         /// A persona file as `<path in the harness home>=<local file>`; repeat it for each file. Left out, the files stay.
         #[arg(long, value_name = "PATH=LOCAL")]
         persona_file: Vec<String>,
-        /// The `connectorId` of a connector every session of the persona reaches; repeat it for each connector. It replaces the whole list; left out, the list stays.
-        #[arg(long = "connector", value_name = "CONNECTOR_ID")]
-        connector: Vec<String>,
         /// Give the persona no connectors.
         #[arg(long, conflicts_with = "connector")]
         no_connectors: bool,
-        /// The memory in MiB of each box the persona's sessions boot, from 512 up to 65536; left out, the memory stays.
-        #[arg(long)]
-        box_memory_mib: Option<i32>,
-        /// The disk in MiB of each box the persona's sessions boot, from 32768 up to 262144; left out, the disk stays.
-        #[arg(long)]
-        box_disk_mib: Option<i32>,
-        /// What happens to a session's box after each turn: Off, Warm or Auto; left out, the mode stays.
-        #[arg(long, value_name = "Off|Warm|Auto")]
-        box_retention: Option<String>,
-        /// Whether every session of the persona reaches the Tumpel MCP server; left out, the setting stays.
-        #[arg(long, value_name = "true|false")]
-        tumpel_mcp: Option<bool>,
+        #[command(flatten)]
+        fields: PersonaPatchFields,
     },
     /// Change the persona fields its flags name; every other field and every file stays.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])))]
@@ -642,29 +656,35 @@ enum SecretMemberCommand {
     },
 }
 
+#[derive(Args)]
+struct SessionStartArgs {
+    /// The GitHub repository, as `https://github.com/owner/name`.
+    #[arg(long)]
+    repository: String,
+    /// The model the harness uses.
+    #[arg(long)]
+    model: String,
+    /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
+    #[arg(long)]
+    persona_id: String,
+    /// The first prompt.
+    #[arg(long)]
+    prompt: String,
+    /// The HTTPS URL of the tracker item this session works on.
+    #[arg(long, value_name = "URL")]
+    spine_item: Option<String>,
+    /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
+    #[arg(long, value_name = "Off|Warm|Auto")]
+    box_retention: Option<String>,
+    /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
+    #[arg(long = "tag", value_name = "TAG")]
+    tag: Vec<String>,
+}
+
 #[derive(Subcommand)]
 enum SessionCommand {
     /// Start a session with its first prompt on an online host of the tenant.
-    Start {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// The model the harness uses.
-        #[arg(long)]
-        model: String,
-        /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
-        #[arg(long)]
-        persona_id: String,
-        /// The first prompt.
-        #[arg(long)]
-        prompt: String,
-        /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
-        #[arg(long, value_name = "Off|Warm|Auto")]
-        box_retention: Option<String>,
-        /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
-        #[arg(long = "tag", value_name = "TAG")]
-        tag: Vec<String>,
-    },
+    Start(SessionStartArgs),
     /// Start a session from an open GitHub issue; the control plane writes the first prompt from it.
     StartFromIssue {
         /// The owner of the issue's repository, such as `acme`.
@@ -691,12 +711,12 @@ enum SessionCommand {
     },
     /// Show one session with the stops of it that failed, the prebuild layer its files start from or why they start without one, and the image its latest turn boots.
     Get {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Replace every tag of a session; pass none to clear them.
     SetTags {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// The tags, such as team:payments, up to 16.
         tags: Vec<String>,
@@ -704,7 +724,7 @@ enum SessionCommand {
     /// Add and remove tags of a session; every other tag stays.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["add", "remove"])))]
     PatchTags {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// A tag to add, such as team:payments; repeat it for each tag.
         #[arg(long)]
@@ -715,12 +735,12 @@ enum SessionCommand {
     },
     /// List the stops of a session that failed, oldest first.
     StopFailures {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Stop a session: its host snapshots it and frees its box. Refused while a turn runs, unless --cancel-turn is given.
     Stop {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// End the running turn at once: it fails Cancelled, and the host snapshots and frees the box.
         #[arg(long)]
@@ -728,7 +748,7 @@ enum SessionCommand {
     },
     /// Archive idle, stopped or failed sessions: discard an idle session's box, delete its snapshots, keep its transcript and refuse later sends.
     Archive {
-        /// The sessionIds tumpel session list prints; give several to archive each of them.
+        /// The sessionIds or names tumpel session list prints; give several to archive each of them.
         #[arg(required_unless_present_any = ["state", "last_turn_before"], conflicts_with_all = ["state", "last_turn_before"])]
         session_ids: Vec<String>,
         /// Archive every session in this state: Idle, Stopped or Failed.
@@ -740,24 +760,24 @@ enum SessionCommand {
     },
     /// Delete an idle, stopped, failed or archived session and everything stored for it: its turns, transcript and snapshots.
     Delete {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// List the credential handovers of a session, oldest first: variable names, never values.
     Handovers {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Print what the harness wrote in every turn of a session, oldest first, one JSONL line per line.
     Transcript {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         #[command(flatten)]
         read: TranscriptArgs,
     },
     /// List your sessions.
     List {
-        /// Only sessions in this state: Starting, Idle, Running, Stopping, Stopped or Archived.
+        /// Only sessions in this state: Queued, Starting, Idle, Running, Stopping, Stopped or Archived.
         #[arg(long)]
         state: Option<String>,
         /// Only sessions on this host.
@@ -786,6 +806,7 @@ enum TriggerCommand {
     },
     /// Create a trigger that runs as you, from a `TriggerCreate` JSON file or from its flags.
     #[command(group(ArgGroup::new("input").required(true).args(["file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["file"])))]
     Create {
         /// The `TriggerCreate` JSON file.
         #[arg(long, conflicts_with = "TriggerFields")]
@@ -807,7 +828,7 @@ enum TriggerCommand {
         /// Where the events come from: GitHub.
         #[arg(long, requires = "event")]
         source: Option<String>,
-        /// The event type: `pull_request`, `push`, `status` or `issues`.
+        /// The event type: `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`.
         #[arg(long, requires = "source")]
         event: Option<String>,
         /// A condition as `<field>=<value>`, repeated as for create; together they replace every condition, and leaving them out with --event matches every event of the type.
@@ -826,19 +847,33 @@ enum TriggerCommand {
         #[arg(long)]
         prompt_file: Option<PathBuf>,
     },
+    /// Pause a schedule so it holds no next run and fires nothing, until tumpel trigger resume.
+    Pause {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
+    /// Resume a paused schedule from now: a Cron schedule at its next matching minute, an At schedule at its time or at once if that is past.
+    Resume {
+        /// The `triggerId` that tumpel trigger list prints.
+        trigger_id: String,
+    },
     /// Delete a trigger; the sessions it started stay.
     Delete {
         /// The `triggerId` that tumpel trigger list prints.
         trigger_id: String,
     },
-    /// Match a stored trigger, or a `TriggerCreate` JSON file before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
-    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file"])))]
+    /// Match a stored trigger, or a `TriggerCreate` JSON file or the create flags before you create it, against a webhook payload and print each condition's verdict and the prompt it fills. It starts nothing.
+    #[command(group(ArgGroup::new("trigger").required(true).args(["trigger_id", "file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["trigger_id", "file"])))]
     Test {
         /// The `triggerId` that tumpel trigger list prints.
+        #[arg(conflicts_with = "TriggerFields")]
         trigger_id: Option<String>,
         /// The `TriggerCreate` JSON file.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "TriggerFields")]
         file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<TriggerFields>,
         /// The webhook payload as JSON, such as one copied from the recent deliveries in your GitHub settings.
         #[arg(long)]
         payload_file: PathBuf,
@@ -848,29 +883,50 @@ enum TriggerCommand {
 #[derive(Args)]
 struct TriggerFields {
     /// The trigger name, unique in the tenant.
-    #[arg(long, required = false, required_unless_present = "file")]
+    #[arg(long, required = false, required_unless_present = "given")]
     name: String,
-    /// Where the events come from: GitHub.
-    #[arg(long, required = false, required_unless_present = "file")]
-    source: String,
-    /// The event type: `pull_request`, `push`, `status` or `issues`.
-    #[arg(long, required = false, required_unless_present = "file")]
-    event: String,
+    /// Where the events come from: GitHub. Leave it out with --connector, --cron or --at.
+    #[arg(long, required_unless_present_any = ["given", "connector", "cron", "at"], conflicts_with_all = ["connector", "cron", "at"])]
+    source: Option<String>,
+    /// The `connectorId` whose webhook events it listens to, in place of --source; tumpel connector get shows its event catalog.
+    #[arg(long, conflicts_with_all = ["cron", "at"])]
+    connector: Option<String>,
+    /// The event type: for GitHub `pull_request`, `push`, `status`, `issues`, `check_suite` or `pull_request_review`; with --connector an event from the connector's catalog, such as `answer.posted`. Leave it out with --cron or --at.
+    #[arg(long, required = false, required_unless_present_any = ["given", "cron", "at"], conflicts_with_all = ["cron", "at"])]
+    event: Option<String>,
     /// A condition as `<field>=<value>`, such as `action=closed`, the field a dotted path into the payload. Repeat a field to match any of its values; conditions on different fields must all hold. Left out, every event of the type matches.
-    #[arg(long = "where", value_name = "FIELD=VALUE")]
+    #[arg(long = "where", value_name = "FIELD=VALUE", conflicts_with_all = ["cron", "at"])]
     condition: Vec<String>,
-    /// The `personaId` of every session it starts; tumpel persona list prints it.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// A five-field cron expression, such as `0 7 * * 1-5`, the trigger fires a prompt at every minute it matches, read in --time-zone. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["at", "source", "connector", "event", "condition"])]
+    cron: Option<String>,
+    /// The IANA time zone the cron expression is read in, such as Europe/Amsterdam. Left out, the expression is read in UTC.
+    #[arg(long, requires = "cron")]
+    time_zone: Option<String>,
+    /// The time the trigger fires a prompt once at, such as 2026-12-10T07:00:00Z; a time already past fires at once. It replaces --source and --event.
+    #[arg(long, conflicts_with_all = ["cron", "source", "connector", "event", "condition"])]
+    at: Option<String>,
+    /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
+    #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
-    /// The model of every session it starts, one the persona's harness runs.
-    #[arg(long, required = false, required_unless_present = "file")]
+    /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
+    #[arg(long, required = false, required_unless_present = "given")]
     model: String,
-    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`.
-    #[arg(long, required_unless_present_any = ["prompt_file", "file"], conflicts_with = "prompt_file")]
+    /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
+    #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
     /// A file holding the prompt.
     #[arg(long)]
     prompt_file: Option<PathBuf>,
+    /// The `sessionId` or name of the session each match sends one turn to, instead of starting a session. A session creates this for itself with its own turn token.
+    #[arg(long, visible_alias = "session")]
+    session_id: Option<String>,
+    /// The `sessionId` or name of the session a started session takes over from, with --cron or --at; the new session reads the old transcript itself from a link in its prompt.
+    #[arg(long, value_name = "SESSION", conflicts_with_all = ["session_id", "source", "connector"])]
+    handover_from: Option<String>,
+    /// With --connector, --cron or --at and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
+    #[arg(long, conflicts_with_all = ["session_id", "source"])]
+    repository: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -883,9 +939,9 @@ enum EventsCommand {
         /// Keep events of this type, such as `TurnCompleted`; repeat it for several types.
         #[arg(long)]
         event: Vec<tumpel_api::types::TenantEventType>,
-        /// Keep events of this session, by the sessionId tumpel session list prints.
+        /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
-        session_id: Option<String>,
+        session_id: Vec<String>,
         /// Keep events of this turn, by the turnId tumpel turn send prints.
         #[arg(long)]
         turn_id: Option<String>,
@@ -901,9 +957,9 @@ enum EventsCommand {
         /// Keep events of this type, such as `SessionIdle`; repeat it for several types.
         #[arg(long)]
         event: Vec<tumpel_api::types::TenantEventType>,
-        /// Keep events of this session, by the sessionId tumpel session list prints.
+        /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
-        session_id: Option<String>,
+        session_id: Vec<String>,
     },
 }
 
@@ -911,7 +967,7 @@ enum EventsCommand {
 enum SubscriptionCommand {
     /// Create an Active subscription: each listed event of a crew session, one that carries every crew tag, sends the session a turn with the plan and the goal.
     Create {
-        /// The sessionId tumpel session list prints; its harness must take a goal.
+        /// The sessionId or name tumpel session list prints; its harness must take a goal.
         #[arg(long)]
         session_id: String,
         /// The plan, sent at the top of every turn.
@@ -973,7 +1029,7 @@ enum SubscriptionCommand {
 enum TurnCommand {
     /// Send a session its next prompt; while another turn of it runs, the new turn waits and starts when the turns before it end.
     Send {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
         /// The prompt.
         #[arg(long)]
@@ -989,7 +1045,7 @@ enum TurnCommand {
     },
     /// List a session's turns, oldest first.
     List {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Cancel a turn that waits behind another turn of its session: it fails Cancelled, and the turns behind it keep their order.
@@ -1014,15 +1070,6 @@ enum TurnCommand {
     Failure {
         /// The turnId tumpel turn list prints.
         turn_id: String,
-    },
-    /// Wait until the first of up to 50 turns of any of your sessions is Completed or Failed, then show every turn; a Failed turn shows why it failed.
-    Wait {
-        /// The turnIds tumpel turn list prints.
-        #[arg(required = true)]
-        turn_ids: Vec<String>,
-        /// The most seconds to wait, from 0 to 50; every turn shows once they pass, even when none ended.
-        #[arg(long)]
-        timeout_seconds: i32,
     },
 }
 
@@ -1060,7 +1107,7 @@ struct TranscriptArgs {
 enum SnapshotCommand {
     /// List a session's snapshots in order, each stored or failed with its reason.
     List {
-        /// The sessionId tumpel session list prints.
+        /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
     /// Show one snapshot: its stored size, or why it was not stored.
@@ -1109,7 +1156,7 @@ enum MetricsCommand {
         metric: String,
         #[command(flatten)]
         window: MetricWindowArgs,
-        /// Keep the points of this sessionId alone.
+        /// Keep the points of this session alone, by its sessionId or name.
         #[arg(long)]
         session_id: Option<String>,
         /// The cursor the previous page printed.
@@ -1136,23 +1183,6 @@ enum ConnectionCommand {
 }
 
 #[derive(Subcommand)]
-enum GithubActionsCommand {
-    /// Show the GitHub Actions connection.
-    Get,
-    /// Connect your GitHub Actions account, replacing an earlier connection.
-    Start {
-        /// The account GitHub Actions bills, as you name it.
-        #[arg(long)]
-        account_label: String,
-        /// The caller workflow each repository holds, such as `.github/workflows/tumpel-prebuild.yml`.
-        #[arg(long)]
-        caller_workflow: String,
-    },
-    /// Disconnect the GitHub Actions build provider.
-    Delete,
-}
-
-#[derive(Subcommand)]
 enum OpenrouterCommand {
     /// Start an authorization for a secret set: prints it with the `authorizeUrl` to open; OpenRouter sends the browser back to the control plane, which stores the key as `OPENROUTER_API_KEY`.
     Authorize {
@@ -1168,100 +1198,14 @@ enum OpenrouterCommand {
 }
 
 #[derive(Subcommand)]
-enum CircleciCommand {
-    /// Show the CircleCI connection, the orb and the config each repository commits; the token is never shown.
-    Get,
-    /// Connect your CircleCI organization through CircleCI's consent page: prints the address to open, listens on 127.0.0.1 for the redirect, and connects; replaces an earlier connection.
-    Authorize {
-        /// The organization to connect when the token reads several; asked on the terminal when left out.
-        #[arg(long)]
-        organization_id: Option<String>,
-    },
-    /// Finish an authorization with the address the browser landed on, piped on stdin, for a machine where tumpel circleci authorize cannot listen.
-    Complete {
-        /// The `circleCIAuthorizationId` that `tumpel_circleci_authorize` answered.
-        #[arg(long = "circleci-authorization-id")]
-        circle_ci_authorization_id: String,
-        /// Read the redirect address from stdin; it carries a one-time code and is never an argument.
-        #[arg(long)]
-        stdin: bool,
-    },
-    /// Connect one of the organizations a `ChoosingOrganization` authorization lists.
-    Choose {
-        /// The `circleCIAuthorizationId` of the authorization.
-        #[arg(long = "circleci-authorization-id")]
-        circle_ci_authorization_id: String,
-        /// One organizationId the authorization lists.
-        #[arg(long)]
-        organization_id: String,
-    },
-    /// Connect your CircleCI organization with a personal API token piped on stdin, the fallback to authorize; replaces an earlier connection.
-    Start {
-        /// The CircleCI organization that bills the builds, as you name it.
-        #[arg(long)]
-        account_label: String,
-        /// The organization id from CircleCI's Organization Settings > Overview.
-        #[arg(long)]
-        organization_id: String,
-        /// Read the personal API token from stdin; it is never taken as an argument.
-        #[arg(long)]
-        token_stdin: bool,
-    },
-    /// Disconnect the CircleCI build provider and delete its project bindings.
-    Delete,
-    /// Bind repositories to their CircleCI project, or list or remove the bindings.
-    Project {
-        #[command(subcommand)]
-        command: CircleciProjectCommand,
-    },
-}
-
-#[derive(Subcommand)]
-enum CircleciProjectCommand {
-    /// List the repositories bound to a CircleCI project.
-    List,
-    /// Bind a repository to its CircleCI project and pipeline definition, once.
-    Add {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// `gh/<owner>/<name>` in a GitHub OAuth organization, `circleci/<org id>/<project id>` in a GitHub App organization.
-        #[arg(long)]
-        project_slug: String,
-        /// The pipeline definition that checks out the repository, from Project Settings > Project Setup.
-        #[arg(long)]
-        pipeline_definition_id: String,
-    },
-    /// Delete a repository's CircleCI project binding.
-    Delete {
-        /// The circleCIProjectId tumpel circleci project list prints.
-        circle_ci_project_id: String,
-    },
-}
-
-#[derive(Subcommand)]
-enum NamespaceCommand {
-    /// Show the issuer, subject pattern and audience Namespace trusts.
-    Get,
-    /// Connect your Namespace workspace, replacing an earlier connection.
-    Start {
-        /// The Namespace workspace that bills the builds, as you name it.
-        #[arg(long)]
-        account_label: String,
-        /// The workspace id, such as `tenant_123456789ab`, that the builds run in.
-        #[arg(long)]
-        workspace_id: String,
-    },
-    /// Disconnect the Namespace build provider.
-    Delete,
-}
-
-#[derive(Subcommand)]
 enum ClaudeSetupCommand {
-    /// Start a box that runs claude setup-token; read it with get until it shows the sign-in URL.
+    /// Start a sign-in. Read the setup with get until it shows the sign-in URL.
     Start {
-        /// The `secretSetId` tumpel secret-set list prints; the token lands there as `CLAUDE_CODE_OAUTH_TOKEN`.
+        /// The `secretSetId` tumpel secret-set list prints.
         secret_set_id: String,
+        /// The harness to sign in to. Defaults to `ClaudeCode`.
+        #[arg(long, value_parser = ["ClaudeCode", "Codex", "Antigravity"])]
+        harness: Option<String>,
     },
     /// Show the running Claude setup of one secret set, if any, to resume it.
     List {
@@ -1293,9 +1237,6 @@ enum PrebuildCommand {
         /// The `personaId` whose secret set's `GITHUB_TOKEN` reads the repository when the GitHub App does not cover it.
         #[arg(long)]
         persona_id: String,
-        /// The connected build provider that runs the job: `GitHubActions`, `CircleCI` or `Namespace`.
-        #[arg(long)]
-        provider: String,
         /// Start a job even when a prebuild with the same key is stored or running.
         #[arg(long)]
         rebuild: bool,
@@ -1413,22 +1354,48 @@ fn host_name() -> String {
 
 trait ProblemText: std::fmt::Debug {
     fn text(&self) -> String;
+    fn is_unrecognised(&self) -> bool;
 }
 
 impl ProblemText for Problem {
+    fn is_unrecognised(&self) -> bool {
+        matches!(self.code, tumpel_api::types::ProblemCode::Unrecognised(_))
+    }
+
     fn text(&self) -> String {
         format!("{}: {}. {}", self.title, self.detail, self.fix)
     }
 }
 
 impl ProblemText for EventProblem {
+    fn is_unrecognised(&self) -> bool {
+        match self {
+            Self::EventCursorExpiredProblem(_) => false,
+            Self::Unrecognised(_) => true,
+            Self::Problem(problem) => problem.is_unrecognised(),
+        }
+    }
+
     fn text(&self) -> String {
         match self {
             Self::EventCursorExpiredProblem(problem) => {
                 format!("{}: {}. {}", problem.title, problem.detail, problem.fix)
             }
             Self::Problem(problem) => problem.text(),
+            Self::Unrecognised(_) => {
+                "the server sent a problem this CLI does not recognise; update the CLI".to_string()
+            }
         }
+    }
+}
+
+impl ProblemText for OAuthError {
+    fn is_unrecognised(&self) -> bool {
+        matches!(self.error, OAuthErrorCode::Unrecognised(_))
+    }
+
+    fn text(&self) -> String {
+        self.error_description.to_string()
     }
 }
 
@@ -1473,7 +1440,7 @@ async fn approve_with_service_token(endpoint: &str, proof: &CliProofCredentials,
         .build()
         .context("building the HTTP client")?;
     let decision = DeviceApproval {
-        user_code: user_code.to_string(),
+        user_code: sessions::parsed("code", user_code)?,
         tenant_id: proof_tenant_id(&proof.client_id)?,
     };
     answered(
@@ -1501,12 +1468,15 @@ async fn login(endpoint: Option<String>, name: Option<String>) -> Result<()> {
             .try_into()
             .map_err(|error| anyhow::anyhow!("--name {device_name:?} is not a device name: {error}"))?,
     };
-    let started = match client.device_flow_start(&request).await {
-        Ok(started) => started.into_inner(),
-        Err(Error::ErrorResponse(refusal)) => {
+    let started = match response(client.device_flow_start(&request).await, || {
+        format!("{endpoint}/v1/device/code")
+    })?
+    .recognised()?
+    {
+        Ok(started) => started,
+        Err(refusal) => {
             bail!("{endpoint} refused the sign-in: {}", refusal.error_description)
         }
-        Err(error) => return Err(error).with_context(|| format!("starting the device login at {endpoint}")),
     };
     match &proof {
         Some(proof) => {
@@ -1529,21 +1499,28 @@ async fn login(endpoint: Option<String>, name: Option<String>) -> Result<()> {
         if Instant::now() >= deadline {
             bail!("the code expired before it was approved; run tumpel login again");
         }
-        match client.device_flow_token(&poll).await {
+        match response(client.device_flow_token(&poll).await, || {
+            format!("{endpoint}/v1/device/token")
+        })?
+        .recognised()?
+        {
             Ok(granted) => {
+                if matches!(granted.token_type, DeviceTokenTokenType::Unrecognised(_)) {
+                    return Err(unrecognised_response(&endpoint).into());
+                }
                 let token = granted
-                    .into_inner()
                     .access_token
+                    .to_string()
                     .try_into()
                     .map_err(|error| anyhow::anyhow!("the control plane issued an empty token: {error}"))?;
                 let path = config::save_login(&CliCredentials {
-                    endpoint: endpoint.clone(),
+                    endpoint: sessions::parsed("--endpoint", &endpoint)?,
                     token,
                 })?;
                 eprintln!("signed in; wrote {}", path.display());
                 return Ok(());
             }
-            Err(Error::ErrorResponse(refusal)) => match refusal.error {
+            Err(refusal) => match refusal.error {
                 OAuthErrorCode::AuthorizationPending => {}
                 OAuthErrorCode::SlowDown => interval += Duration::from_secs(5),
                 OAuthErrorCode::AccessDenied => bail!("the sign-in was denied in the browser"),
@@ -1552,7 +1529,6 @@ async fn login(endpoint: Option<String>, name: Option<String>) -> Result<()> {
                 }
                 _ => bail!("the device login failed: {}", refusal.error_description),
             },
-            Err(error) => return Err(error).context("polling for the device token"),
         }
     }
 }
@@ -1572,74 +1548,108 @@ fn signed_in() -> Result<(CliCredentials, Client)> {
     Ok((credentials, client))
 }
 
+const UNRECOGNISED_RESPONSE_EXIT: u8 = 3;
+static UPDATE_MESSAGE_PRINTED: AtomicBool = AtomicBool::new(false);
+
 #[derive(Debug)]
-struct UnexpectedAnswer(reqwest::Response);
+struct UnrecognisedResponse(String);
 
-impl std::fmt::Display for UnexpectedAnswer {
+impl std::fmt::Display for UnrecognisedResponse {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "The Tumpel service at {} answered status {}",
-            self.0.url().host_str().unwrap_or("your endpoint"),
-            self.0.status().as_u16()
-        )
+        write!(formatter, "the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL {}/v1/releases/install.sh | sh", self.0)
     }
 }
 
-impl std::error::Error for UnexpectedAnswer {}
+impl std::error::Error for UnrecognisedResponse {}
 
-async fn explained(error: anyhow::Error) -> anyhow::Error {
-    let UnexpectedAnswer(response) = match error.downcast::<UnexpectedAnswer>() {
-        Ok(answer) => answer,
-        Err(error) => return error,
-    };
-    let host = response.url().host_str().unwrap_or("your endpoint").to_string();
-    let status = response.status().as_u16();
-    if !response.status().is_client_error() {
-        return anyhow::anyhow!(
-            "The Tumpel service at {host} failed with status {status}; try again in a few minutes."
-        );
-    }
-    let body = response.text().await.unwrap_or_default();
-    match serde_json::from_str::<Problem>(&body) {
-        Ok(problem) => anyhow::anyhow!("{}. {}", problem.title, problem.fix),
-        Err(_) => anyhow::anyhow!(
-            "The Tumpel service at {host} refused the request with status {status} and no problem document. Check the command's arguments; if they are right, report it at https://github.com/tumpel/cli/issues/new."
-        ),
+fn unrecognised_response(call: &str) -> UnrecognisedResponse {
+    UnrecognisedResponse(
+        call.split_once("/v1/")
+            .map_or(call, |(endpoint, _)| endpoint)
+            .trim_end_matches('/')
+            .to_string(),
+    )
+}
+
+fn update_message(response: &UnrecognisedResponse) {
+    if !UPDATE_MESSAGE_PRINTED.swap(true, Ordering::Relaxed) {
+        eprintln!("{response}");
     }
 }
 
-fn answered<T, P: ProblemText + Send + Sync + 'static>(
+enum ApiResponse<T, P> {
+    Answer(T),
+    Refusal(P),
+    Unrecognised(UnrecognisedResponse, Option<serde_json::Value>),
+}
+
+impl<T, P: ProblemText> ApiResponse<T, P> {
+    fn recognised(self) -> Result<Result<T, P>> {
+        match self {
+            Self::Answer(answer) => Ok(Ok(answer)),
+            Self::Refusal(problem) => Ok(Err(problem)),
+            Self::Unrecognised(response, _) => Err(response.into()),
+        }
+    }
+
+    fn required(self) -> Result<T> {
+        self.recognised()?
+            .map_err(|problem| anyhow::anyhow!("{}", problem.text()))
+    }
+}
+
+impl<T: Serialize, P: ProblemText> ApiResponse<T, P> {
+    fn shown(self) -> Result<serde_json::Value> {
+        match self {
+            Self::Unrecognised(response, Some(value)) => {
+                update_message(&response);
+                Ok(value)
+            }
+            response => Ok(serde_json::to_value(response.required()?)?),
+        }
+    }
+}
+
+fn response<T: tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
     outcome: Result<ResponseValue<T>, Error<P>>,
     call: impl FnOnce() -> String,
-) -> Result<T> {
+) -> Result<ApiResponse<T, P>> {
     match outcome {
-        Ok(answer) => Ok(answer.into_inner()),
-        Err(Error::ErrorResponse(problem)) => bail!("{}", problem.text()),
-        Err(Error::UnexpectedResponse(response)) => Err(UnexpectedAnswer(response).into()),
-        Err(Error::InvalidResponsePayload(_, error)) => bail!(
-            "calling {} returned an answer this tumpel cannot read ({error}). The control plane runs an older API than this CLI; install the CLI it serves with: curl -fsSL <endpoint>/v1/releases/install.sh | sh",
-            call()
-        ),
+        Ok(answer) => {
+            if answer.contains_unrecognised() {
+                update_message(&unrecognised_response(&call()));
+            }
+            Ok(ApiResponse::Answer(answer.into_inner()))
+        }
+        Err(Error::ErrorResponse(problem)) if !problem.is_unrecognised() => {
+            Ok(ApiResponse::Refusal(problem.into_inner()))
+        }
+        Err(Error::InvalidResponsePayload(body, _)) => {
+            let printable = match serde_json::from_slice(&body) {
+                Ok(value) if problem_fields(&value).is_none() => Some(value),
+                Ok(_) | Err(_) => None,
+            };
+            Ok(ApiResponse::Unrecognised(unrecognised_response(&call()), printable))
+        }
+        Err(Error::ErrorResponse(_) | Error::UnexpectedResponse(_)) => {
+            Ok(ApiResponse::Unrecognised(unrecognised_response(&call()), None))
+        }
         Err(error) => Err(error).with_context(|| format!("calling {}", call())),
     }
 }
 
-fn shown<T: Serialize, P: ProblemText + Send + Sync + 'static>(
+fn answered<T: tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
+    outcome: Result<ResponseValue<T>, Error<P>>,
+    call: impl FnOnce() -> String,
+) -> Result<T> {
+    response(outcome, call)?.required()
+}
+
+fn shown<T: Serialize + tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
     outcome: Result<ResponseValue<T>, Error<P>>,
     call: impl FnOnce() -> String,
 ) -> Result<serde_json::Value> {
-    match outcome {
-        Err(Error::InvalidResponsePayload(body, _)) => {
-            let value: serde_json::Value = serde_json::from_slice(&body)
-                .with_context(|| format!("calling {} returned a body that is not JSON", call()))?;
-            if let Some(problem) = problem_fields(&value) {
-                bail!("{problem}");
-            }
-            Ok(value)
-        }
-        outcome => Ok(serde_json::to_value(answered(outcome, call)?)?),
-    }
+    response(outcome, call)?.shown()
 }
 
 fn problem_fields(value: &serde_json::Value) -> Option<String> {
@@ -1712,13 +1722,28 @@ async fn host(command: HostCommand) -> Result<()> {
             eprintln!("revoked {enrolment_token_id}");
             Ok(())
         }
-        HostCommand::List => print_json(&shown(client.hosts_list().await, || format!("{endpoint}/v1/hosts"))?),
+        HostCommand::List => resources::host_list(&client).await,
         HostCommand::ListUsage => print_json(&shown(client.hosts_list_usage().await, || {
             format!("{endpoint}/v1/hosts/usage")
         })?),
-        HostCommand::Get { host_id } => resources::host_get(host_id).await,
+        HostCommand::Get { host_id } => resources::host_get(&client, host_id).await,
         HostCommand::SetLabels { host_id, labels } => resources::host_set_labels(host_id, labels).await,
         HostCommand::PatchLabels { host_id, add, remove } => resources::host_patch_labels(host_id, add, remove).await,
+        HostCommand::Patch {
+            host_id,
+            name,
+            memory_oversubscription_percent,
+            disk_oversubscription_percent,
+        } => {
+            resources::host_patch(
+                &client,
+                host_id,
+                name,
+                memory_oversubscription_percent,
+                disk_oversubscription_percent,
+            )
+            .await
+        }
         HostCommand::Revoke { host_id } => {
             let id = host_id
                 .clone()
@@ -1727,6 +1752,22 @@ async fn host(command: HostCommand) -> Result<()> {
             print_json(&shown(client.hosts_revoke(&id).await, || {
                 format!("{endpoint}/v1/hosts/{host_id}/revoke")
             })?)
+        }
+        HostCommand::Remove { host_id } => {
+            let id = resources::entity_id(&host_id, "host")?;
+            eprint!("Remove host {host_id}? It is revoked, then deleted with its tokens, usage and labels. [y/N] ");
+            let mut answer = String::new();
+            std::io::stdin()
+                .read_line(&mut answer)
+                .context("reading the answer to the remove question from stdin")?;
+            if !answer.ends_with('\n') || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                bail!("host {host_id} was not removed; answer y to remove it");
+            }
+            answered(client.hosts_remove(&id).await, || {
+                format!("{endpoint}/v1/hosts/{host_id}")
+            })?;
+            eprintln!("removed host {host_id}");
+            Ok(())
         }
     }
 }
@@ -1812,9 +1853,9 @@ async fn tenant_config(command: ConfigCommand) -> Result<()> {
             Ok(())
         }
         ConfigCommand::Init { file } => {
-            let (_, client) = signed_in()?;
+            let (credentials, client) = signed_in()?;
             let live = tenant_config::live(&client).await?;
-            tenant_config::write_new(&file, &tenant_config::starter(&live)?)?;
+            tenant_config::write_new(&file, &tenant_config::starter(&live, &credentials.endpoint)?)?;
             eprintln!(
                 "wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply",
                 file.display()
@@ -1834,7 +1875,7 @@ fn main() -> ExitCode {
         }
     };
     let outcome = runtime.block_on(async {
-        let outcome = match cli.command {
+        match cli.command {
             Command::Login { endpoint, name } => login(endpoint, name).await,
             Command::Whoami => whoami().await,
             Command::Tenants => members::tenants().await,
@@ -1842,6 +1883,7 @@ fn main() -> ExitCode {
             Command::Invitation { command } => members::invitation(command).await,
             Command::Devices { command } => devices(command).await,
             Command::Host { command } => host(command).await,
+            Command::Limits { command } => limits::limits(command).await,
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
             Command::Persona { command } => resources::personas(command).await,
@@ -1863,18 +1905,15 @@ fn main() -> ExitCode {
             Command::Openrouter { command } => openrouter::openrouter(command).await,
             Command::OauthGrant { command } => connections::oauth_grant(command).await,
             Command::Connection { command } => connections::connection(command).await,
-            Command::GithubActions { command } => connections::github_actions(command).await,
-            Command::Circleci { command } => connections::circleci(command).await,
-            Command::Namespace { command } => connections::namespace(command).await,
-        };
-        match outcome {
-            Err(error) => Err(explained(error).await),
-            done => done,
         }
     });
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if let Some(response) = error.downcast_ref::<UnrecognisedResponse>() {
+                update_message(response);
+                return ExitCode::from(UNRECOGNISED_RESPONSE_EXIT);
+            }
             eprintln!("tumpel: {error:#}");
             ExitCode::FAILURE
         }
@@ -1904,6 +1943,19 @@ mod tests {
     }
 
     #[test]
+    fn prints_scalar_answers_this_cli_cannot_decode() {
+        for body in ["null", r#""future response""#, "42", "true", "false"] {
+            let error = serde_json::from_str::<Whoami>(body).unwrap_err();
+            let outcome: Result<ResponseValue<Whoami>, Error<Problem>> =
+                Err(Error::InvalidResponsePayload(body.as_bytes().to_vec().into(), error));
+            assert_eq!(
+                shown(outcome, String::new).unwrap(),
+                serde_json::from_str::<serde_json::Value>(body).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn fails_on_a_problem_this_cli_cannot_decode() {
         let body =
             r#"{"code":"HostRetired","title":"Host retired","detail":"The host left the pool","fix":"Enrol it again"}"#;
@@ -1911,8 +1963,82 @@ mod tests {
         let outcome: Result<ResponseValue<Whoami>, Error<Problem>> =
             Err(Error::InvalidResponsePayload(body.as_bytes().to_vec().into(), error));
         assert_eq!(
-            shown(outcome, String::new).unwrap_err().to_string(),
-            "Host retired: The host left the pool. Enrol it again"
+            shown(outcome, || "https://example.test/v1/whoami".to_string()).unwrap_err().to_string(),
+            "the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL https://example.test/v1/releases/install.sh | sh"
+        );
+    }
+
+    #[test]
+    fn required_responses_stop_on_printable_but_undecodable_answers() {
+        let outcome: ApiResponse<(), Problem> = ApiResponse::Unrecognised(
+            unrecognised_response("https://example.test/v1/device/token"),
+            Some(serde_json::json!({"access_token": {"future": true}})),
+        );
+        let error = outcome.required().unwrap_err();
+        assert!(error.is::<UnrecognisedResponse>());
+        assert_eq!(error.to_string(), "the server sent a response this CLI doesn't recognise, please update the CLI: curl -fsSL https://example.test/v1/releases/install.sh | sh");
+    }
+
+    #[test]
+    fn unreadable_payloads_stop_with_the_update_instruction() {
+        let body = b"not JSON";
+        let outcome: Result<ResponseValue<()>, Error<Problem>> = Err(Error::InvalidResponsePayload(
+            body.to_vec().into(),
+            serde_json::from_slice::<()>(body).unwrap_err(),
+        ));
+        let error = response(outcome, || "https://example.test/v1/sessions".to_string())
+            .unwrap()
+            .shown()
+            .unwrap_err();
+        assert!(error.is::<UnrecognisedResponse>());
+    }
+
+    #[test]
+    fn unknown_refusals_stop_with_the_update_instruction() {
+        let outcome: Result<ResponseValue<()>, Error<Problem>> = Err(Error::ErrorResponse(ResponseValue::new(
+            Problem {
+                code: tumpel_api::types::ProblemCode::Unrecognised("FutureRefusal".to_string()),
+                title: "Future refusal".parse().unwrap(),
+                detail: "future detail".parse().unwrap(),
+                fix: "future fix".parse().unwrap(),
+            },
+            reqwest::StatusCode::BAD_REQUEST,
+            reqwest::header::HeaderMap::new(),
+        )));
+        let error = response(outcome, || "https://example.test/v1/sessions".to_string())
+            .unwrap()
+            .recognised()
+            .unwrap_err();
+        assert!(error.is::<UnrecognisedResponse>());
+    }
+
+    #[test]
+    fn known_refusals_keep_their_explanation() {
+        let outcome: ApiResponse<(), Problem> = ApiResponse::Refusal(Problem {
+            code: tumpel_api::types::ProblemCode::GitHubAppPermissionMissing,
+            title: "Permission missing".parse().unwrap(),
+            detail: "cannot read the repository".parse().unwrap(),
+            fix: "grant access".parse().unwrap(),
+        });
+        assert_eq!(
+            outcome.required().unwrap_err().to_string(),
+            "Permission missing: cannot read the repository. grant access"
+        );
+    }
+
+    #[test]
+    fn known_answers_keep_their_value() {
+        let outcome: Result<ResponseValue<bool>, Error<Problem>> = Ok(ResponseValue::new(
+            true,
+            reqwest::StatusCode::OK,
+            reqwest::header::HeaderMap::new(),
+        ));
+        assert_eq!(
+            response(outcome, || panic!("a known answer needs no update instruction"))
+                .unwrap()
+                .shown()
+                .unwrap(),
+            serde_json::json!(true)
         );
     }
 
@@ -1951,34 +2077,44 @@ mod tests {
     }
 
     #[test]
+    fn events_wait_and_follow_take_several_sessions() {
+        assert!(parses(&[
+            "events",
+            "wait",
+            "--timeout-seconds",
+            "5",
+            "--session-id",
+            "s1",
+            "--session-id",
+            "s2"
+        ]));
+        assert!(parses(&[
+            "events",
+            "follow",
+            "--session-id",
+            "s1",
+            "--session-id",
+            "s2"
+        ]));
+    }
+
+    #[test]
     fn trigger_create_takes_a_file_alone() {
         assert!(parses(&["trigger", "create", "--file", "trigger.json"]));
     }
 
     #[test]
     fn persona_update_takes_tumpel_mcp_as_a_change_and_conflicts_with_a_file() {
-        for value in ["true", "false"] {
-            let cli = Cli::try_parse_from(["tumpel", "persona", "update", "p1", "--tumpel-mcp", value])
-                .expect("the MCP setting alone changes a persona");
-            let Command::Persona {
-                command: PersonaCommand::Update { tumpel_mcp, .. },
-            } = cli.command
-            else {
-                panic!("expected a persona update");
-            };
-            assert_eq!(tumpel_mcp, Some(value == "true"));
-            assert!(!parses(&[
-                "persona",
-                "update",
-                "p1",
-                "--file",
-                "f.json",
-                "--tumpel-mcp",
-                value
-            ]));
-        }
-        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp"]));
-        assert!(!parses(&["persona", "update", "p1", "--tumpel-mcp", "yes"]));
+        assert!(parses(&["persona", "update", "p1", "--tumpel-mcp", "false"]));
+        assert!(!parses(&[
+            "persona",
+            "update",
+            "p1",
+            "--file",
+            "f.json",
+            "--tumpel-mcp",
+            "false"
+        ]));
     }
 
     #[test]

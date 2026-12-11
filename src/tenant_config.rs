@@ -4,38 +4,44 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
+use tumpel_api::types::{ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind};
 use tumpel_api::types::{
-    ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind, ConfigExpiry,
-    ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPlan, ConfigSecret, ConfigSecretSet,
-    ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind, ConfigSubscriptionToken,
-    ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName, EffectiveHarnessVersion,
-    EnvironmentVariableName, HarnessPinCreate, Host, HostState, Persona, PersonaFile, PersonaFilePath, Problem,
-    SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource, SecretVariableUpdate,
-    SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, Sha256Digest, SubscriptionTokenUpdate,
-    SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind, TenantConfig, TenantConfigApply,
-    TenantConfigPlanRequest, Trigger,
+    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetNames,
+    ConfigPlan,
 };
-use tumpel_api::{Client, Error, TENANT_CONFIG_SCHEMA};
+use tumpel_api::types::{
+    ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
+    ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
+    EffectiveHarnessVersion, EnvironmentVariableName, HarnessPinCreate, Host, HostState, Persona, PersonaFile,
+    PersonaFilePath, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource,
+    SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, Sha256Digest,
+    SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind,
+    TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
+};
+use tumpel_api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 
-fn held_digest(file: &PersonaFile) -> &Sha256Digest {
-    match file {
+fn held_digest<'a>(file: &'a PersonaFile, endpoint: &str) -> Result<&'a Sha256Digest> {
+    Ok(match file {
         PersonaFile::InlinePersonaFileRead(file) => &file.digest,
         PersonaFile::StoredPersonaFileRead(file) => &file.digest,
-    }
+        PersonaFile::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
+    })
 }
 
-fn connector_identity(connector: &Connector) -> (&str, &DisplayName) {
-    match connector {
+fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&'a str, &'a DisplayName)> {
+    Ok(match connector {
         Connector::StaticConnector(connector) => (connector.connector_id.as_str(), &connector.name),
         Connector::OAuthConnector(connector) => (connector.connector_id.as_str(), &connector.name),
-    }
+        Connector::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
+    })
 }
 
-fn held_path(file: &PersonaFile) -> &PersonaFilePath {
-    match file {
+fn held_path<'a>(file: &'a PersonaFile, endpoint: &str) -> Result<&'a PersonaFilePath> {
+    Ok(match file {
         PersonaFile::InlinePersonaFileRead(file) => &file.path,
         PersonaFile::StoredPersonaFileRead(file) => &file.path,
-    }
+        PersonaFile::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
+    })
 }
 
 fn schema() -> Result<Value> {
@@ -80,33 +86,17 @@ pub fn parse(file: &Path) -> Result<TenantConfig> {
             file.display()
         )
     })?;
-    if let Some((index, _)) = config
-        .personas
-        .iter()
-        .enumerate()
-        .find(|(_, persona)| persona.tumpel_mcp.is_none())
-    {
+    if let Some((index, _)) = config.personas.iter().enumerate().find(|(_, persona)| match persona {
+        ConfigPersona::Name(persona) => persona.tumpel_mcp.is_none(),
+        ConfigPersona::Names(persona) => persona.tumpel_mcp.is_none(),
+        ConfigPersona::Unrecognised(_) => false,
+    }) {
         bail!(
             "{} leaves out /personas/{index}/tumpelMcp; set it to true or false before planning or applying the config",
             file.display()
         );
     }
     Ok(config)
-}
-
-fn refused(problem: &Problem) -> anyhow::Error {
-    anyhow!("{}: {}. {}", problem.title, problem.detail, problem.fix)
-}
-
-async fn answer<T>(
-    call: impl std::future::Future<Output = Result<tumpel_api::ResponseValue<T>, Error<Problem>>>,
-    what: &str,
-) -> Result<T> {
-    match call.await {
-        Ok(value) => Ok(value.into_inner()),
-        Err(Error::ErrorResponse(problem)) => Err(refused(&problem)).with_context(|| what.to_string()),
-        Err(error) => Err(error).with_context(|| what.to_string()),
-    }
 }
 
 pub struct Live {
@@ -120,12 +110,14 @@ pub struct Live {
 
 pub async fn live(client: &Client) -> Result<Live> {
     Ok(Live {
-        personas: answer(client.personas_list(), "listing personas").await?,
-        secret_sets: answer(client.secret_sets_list(), "listing secret sets").await?,
-        pins: answer(client.harness_catalog_list_pins(), "listing harness pins").await?,
-        hosts: answer(client.hosts_list(), "listing hosts").await?,
-        connectors: answer(client.connectors_list(), "listing connectors").await?,
-        triggers: answer(client.triggers_list(), "listing triggers").await?,
+        personas: crate::answered(client.personas_list().await, || client.baseurl().to_string())?,
+        secret_sets: crate::answered(client.secret_sets_list().await, || client.baseurl().to_string())?,
+        pins: crate::answered(client.harness_catalog_list_pins().await, || {
+            client.baseurl().to_string()
+        })?,
+        hosts: crate::answered(client.hosts_list().await, || client.baseurl().to_string())?,
+        connectors: crate::answered(client.connectors_list().await, || client.baseurl().to_string())?,
+        triggers: crate::answered(client.triggers_list().await, || client.baseurl().to_string())?,
     })
 }
 
@@ -166,28 +158,31 @@ pub fn expiry_values(config: &TenantConfig, lookup: impl Fn(&str) -> Option<Stri
     Ok(values.into_values().collect())
 }
 
-pub fn source(secret: &ConfigSecret) -> (&SecretName, &SecretValueSource) {
-    match secret {
+pub fn source(secret: &ConfigSecret) -> Result<(&SecretName, &SecretValueSource)> {
+    Ok(match secret {
         ConfigSecret::SecretVariable(variable) => (&variable.name, &variable.value_from),
         ConfigSecret::ApiKey(key) => (&key.name, &key.value_from),
         ConfigSecret::SubscriptionToken(token) => (&token.name, &token.value_from),
-    }
+        ConfigSecret::Unrecognised(_) => {
+            bail!("the config contains an unrecognised secret; update the CLI and run tumpel config validate")
+        }
+    })
 }
 
 pub fn secret_values<'a>(
     secret_sets: impl IntoIterator<Item = &'a ConfigSecretSet>,
     lookup: impl Fn(&str) -> Option<String>,
-) -> BTreeMap<String, String> {
+) -> Result<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for secret_set in secret_sets {
         for secret in &secret_set.secrets {
-            let name = source(secret).1.env.as_str();
+            let name = source(secret)?.1.env.as_str();
             if let Some(value) = lookup(name).filter(|value| !value.is_empty()) {
                 values.insert(name.to_string(), value);
             }
         }
     }
-    values
+    Ok(values)
 }
 
 fn env_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Result<Vec<EnvironmentVariableName>> {
@@ -206,7 +201,7 @@ pub fn with_values(secret_set: &ConfigSecretSet, values: &BTreeMap<String, Strin
         .secrets
         .iter()
         .map(|secret| {
-            let (member, from) = source(secret);
+            let (member, from) = source(secret)?;
             let value = values
                 .get(from.env.as_str())
                 .cloned()
@@ -226,6 +221,9 @@ pub fn with_values(secret_set: &ConfigSecretSet, values: &BTreeMap<String, Strin
                     )
                 })?;
             Ok(match secret {
+                ConfigSecret::Unrecognised(_) => {
+                    bail!("the config contains an unrecognised secret; update the CLI and run tumpel config validate")
+                }
                 ConfigSecret::SecretVariable(variable) => SecretVariableValue {
                     kind: SecretVariableValueKind::Variable,
                     name: variable.name.clone(),
@@ -235,12 +233,15 @@ pub fn with_values(secret_set: &ConfigSecretSet, values: &BTreeMap<String, Strin
                 ConfigSecret::ApiKey(key) => ApiKeyValue {
                     kind: ApiKeyValueKind::ApiKey,
                     name: key.name.clone(),
-                    provider: key.provider,
+                    provider: key.provider.clone(),
                     value,
                 }
                 .into(),
                 ConfigSecret::SubscriptionToken(token) => SubscriptionTokenValue {
                     expires_at: match &token.expires_at {
+                        ConfigExpiry::Unrecognised(_) => bail!(
+                            "the config contains an unrecognised expiry; update the CLI and run tumpel config validate"
+                        ),
                         ConfigExpiry::DateTime(expires_at) => *expires_at,
                         ConfigExpiry::SecretValueSource(from) => bail!(
                             "the expiresAt of member {} names ${}; give it as an ISO 8601 date-time with an offset",
@@ -250,7 +251,7 @@ pub fn with_values(secret_set: &ConfigSecretSet, values: &BTreeMap<String, Strin
                     },
                     kind: SubscriptionTokenValueKind::SubscriptionToken,
                     name: token.name.clone(),
-                    provider: token.provider,
+                    provider: token.provider.clone(),
                     value,
                 }
                 .into(),
@@ -267,7 +268,7 @@ pub fn with_kept_values(
         .secrets
         .iter()
         .map(|secret| {
-            let (member, from) = source(secret);
+            let (member, from) = source(secret)?;
             let value = values
                 .get(from.env.as_str())
                 .map(|value| {
@@ -281,6 +282,9 @@ pub fn with_kept_values(
                 })
                 .transpose()?;
             Ok(match secret {
+                ConfigSecret::Unrecognised(_) => {
+                    bail!("the config contains an unrecognised secret; update the CLI and run tumpel config validate")
+                }
                 ConfigSecret::SecretVariable(variable) => SecretVariableUpdate {
                     kind: SecretVariableUpdateKind::Variable,
                     name: variable.name.clone(),
@@ -292,12 +296,15 @@ pub fn with_kept_values(
                     kind: ApiKeyUpdateKind::ApiKey,
                     name: key.name.clone(),
                     previous_name: None,
-                    provider: key.provider,
+                    provider: key.provider.clone(),
                     value,
                 }
                 .into(),
                 ConfigSecret::SubscriptionToken(token) => SubscriptionTokenUpdate {
                     expires_at: match &token.expires_at {
+                        ConfigExpiry::Unrecognised(_) => bail!(
+                            "the config contains an unrecognised expiry; update the CLI and run tumpel config validate"
+                        ),
                         ConfigExpiry::DateTime(expires_at) => *expires_at,
                         ConfigExpiry::SecretValueSource(from) => bail!(
                             "the expiresAt of member {} names ${}; give it as an ISO 8601 date-time with an offset",
@@ -308,7 +315,7 @@ pub fn with_kept_values(
                     kind: SubscriptionTokenUpdateKind::SubscriptionToken,
                     name: token.name.clone(),
                     previous_name: None,
-                    provider: token.provider,
+                    provider: token.provider.clone(),
                     value,
                 }
                 .into(),
@@ -330,7 +337,7 @@ pub fn print_plan(plan: &ConfigPlan) {
 pub async fn plan(client: &Client, file: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<ConfigPlan> {
     let config = parse(file)?;
     let files = bundle::read(file, &config)?;
-    let sent = secret_values(&config.secret_sets, &lookup);
+    let sent = secret_values(&config.secret_sets, &lookup)?;
     let body = TenantConfigPlanRequest {
         expiry_values: expiry_values(&config, &lookup)?,
         files: files.iter().map(bundle::digest).collect::<Result<_>>()?,
@@ -340,19 +347,19 @@ pub async fn plan(client: &Client, file: &Path, lookup: impl Fn(&str) -> Option<
             .collect(),
         config,
     };
-    answer(client.tenant_configs_plan(&body), "planning the tenant config").await
+    crate::answered(client.tenant_configs_plan(&body).await, || client.baseurl().to_string())
 }
 
 pub async fn apply(client: &Client, file: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<ConfigPlan> {
     let config = parse(file)?;
     let files = bundle::read(file, &config)?;
-    let values = secret_values(&config.secret_sets, &lookup);
-    let personas = answer(client.personas_list(), "listing personas").await?;
+    let values = secret_values(&config.secret_sets, &lookup)?;
+    let personas = crate::answered(client.personas_list().await, || client.baseurl().to_string())?;
     let held: HashSet<&str> = personas
         .iter()
         .flat_map(|persona| persona.files.iter())
-        .map(|file| held_digest(file).as_str())
-        .collect();
+        .map(|file| Ok(held_digest(file, client.baseurl())?.as_str()))
+        .collect::<Result<_>>()?;
     let mut writes = Vec::with_capacity(files.len());
     for local in &files {
         writes.push(bundle::write(client, local, held.contains(local.digest.as_str())).await?);
@@ -376,7 +383,9 @@ pub async fn apply(client: &Client, file: &Path, lookup: impl Fn(&str) -> Option
             .collect::<Result<_>>()?,
         config,
     };
-    answer(client.tenant_configs_apply(&body), "applying the tenant config").await
+    crate::answered(client.tenant_configs_apply(&body).await, || {
+        client.baseurl().to_string()
+    })
 }
 
 fn env_name(secret_set: &SecretSet, key: &str) -> Result<EnvironmentVariableName> {
@@ -400,8 +409,9 @@ fn env_name(secret_set: &SecretSet, key: &str) -> Result<EnvironmentVariableName
         .map_err(|error| anyhow!("{name:?} is not a usable environment variable name: {error}"))
 }
 
-fn starter_member(secret_set: &SecretSet, key: &SecretKey) -> Result<ConfigSecret> {
+fn starter_member(secret_set: &SecretSet, key: &SecretKey, endpoint: &str) -> Result<ConfigSecret> {
     Ok(match key {
+        SecretKey::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
         SecretKey::SecretVariableKey(variable) => ConfigSecretVariable {
             kind: ConfigSecretVariableKind::Variable,
             name: variable.name.clone(),
@@ -413,7 +423,7 @@ fn starter_member(secret_set: &SecretSet, key: &SecretKey) -> Result<ConfigSecre
         SecretKey::ApiKeyKey(api_key) => ConfigApiKey {
             kind: ConfigApiKeyKind::ApiKey,
             name: api_key.name.clone(),
-            provider: api_key.provider,
+            provider: api_key.provider.clone(),
             value_from: SecretValueSource {
                 env: env_name(secret_set, &api_key.name)?,
             },
@@ -423,7 +433,7 @@ fn starter_member(secret_set: &SecretSet, key: &SecretKey) -> Result<ConfigSecre
             expires_at: token.expires_at.into(),
             kind: ConfigSubscriptionTokenKind::SubscriptionToken,
             name: token.name.clone(),
-            provider: token.provider,
+            provider: token.provider.clone(),
             value_from: SecretValueSource {
                 env: env_name(secret_set, &token.name)?,
             },
@@ -451,33 +461,71 @@ pub fn starter_path(persona: &str, path: &str) -> String {
     format!("persona-files/{folder}/{path}")
 }
 
-fn starter_triggers(personas: &[Persona], triggers: &[Trigger]) -> Result<Vec<ConfigTrigger>> {
+fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) -> Result<Vec<ConfigTrigger>> {
     let persona_names: HashMap<&str, &DisplayName> = personas
         .iter()
         .map(|persona| (persona.persona_id.as_str(), &persona.name))
         .collect();
+    if triggers
+        .iter()
+        .any(|trigger| matches!(trigger.source, TriggerSource::Unrecognised(_)))
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    if triggers
+        .iter()
+        .any(|trigger| trigger.session_id.is_none() && !matches!(trigger.source, TriggerSource::GitHubTriggerSource(_)))
+    {
+        return Ok(Vec::new());
+    }
     triggers
         .iter()
-        .map(|trigger| {
+        .filter_map(|trigger| {
+            if trigger.session_id.is_some() {
+                return None;
+            }
+            let TriggerSource::GitHubTriggerSource(source) = &trigger.source else {
+                return None;
+            };
             let persona_name = persona_names.get(trigger.persona_id.as_str()).ok_or_else(|| {
                 anyhow!(
                     "trigger {} names persona {}, which tumpel persona list does not show; point it at a persona with tumpel trigger update",
                     *trigger.name,
                     *trigger.persona_id
                 )
-            })?;
-            Ok(ConfigTrigger {
+            });
+            Some(persona_name.map(|persona_name| ConfigTrigger {
                 model: trigger.model.clone(),
                 name: trigger.name.clone(),
                 persona_name: (*persona_name).clone(),
                 prompt: trigger.prompt.clone(),
-                source: trigger.source.clone(),
+                source: source.clone(),
+            }))
+        })
+        .collect()
+}
+
+fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
+    hosts
+        .iter()
+        .filter_map(|host| {
+            let (state, host_id, labels) = match host {
+                Host::OnlineHost(host) => (&host.state, &host.host_id, &host.labels),
+                Host::DegradedHost(host) => (&host.state, &host.host_id, &host.labels),
+                Host::OfflineHost(host) => (&host.state, &host.host_id, &host.labels),
+                Host::Unrecognised(_) => return Some(Err(crate::unrecognised_response(endpoint).into())),
+            };
+            (state != &HostState::Revoked).then(|| {
+                Ok(ConfigHost {
+                    host_id: host_id.clone(),
+                    labels: labels.clone(),
+                })
             })
         })
         .collect()
 }
 
-pub fn starter(live: &Live) -> Result<TenantConfig> {
+pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
     let secret_sets = live
         .secret_sets
         .iter()
@@ -487,12 +535,16 @@ pub fn starter(live: &Live) -> Result<TenantConfig> {
                 secrets: secret_set
                     .keys
                     .iter()
-                    .map(|key| starter_member(secret_set, key))
+                    .map(|key| starter_member(secret_set, key, endpoint))
                     .collect::<Result<_>>()?,
             })
         })
         .collect::<Result<_>>()?;
-    let connector_names: HashMap<&str, &DisplayName> = live.connectors.iter().map(connector_identity).collect();
+    let connector_names: HashMap<&str, &DisplayName> = live
+        .connectors
+        .iter()
+        .map(|connector| connector_identity(connector, endpoint))
+        .collect::<Result<_>>()?;
     let set_names: HashMap<&str, &SecretSet> = live
         .secret_sets
         .iter()
@@ -500,18 +552,24 @@ pub fn starter(live: &Live) -> Result<TenantConfig> {
         .collect();
     Ok(TenantConfig {
         schema: None,
-        triggers: starter_triggers(&live.personas, &live.triggers)?,
+        triggers: starter_triggers(&live.personas, &live.triggers, endpoint)?,
         personas: live
             .personas
             .iter()
             .map(|persona| {
-                let secret_set = set_names.get(persona.secret_set_id.as_str()).ok_or_else(|| {
-                    anyhow!(
-                        "persona {} names secret set {}, which tumpel secret-set list does not show",
-                        *persona.name,
-                        *persona.secret_set_id
-                    )
-                })?;
+                let secret_set_names = persona
+                    .secret_set_ids
+                    .iter()
+                    .map(|id| {
+                        set_names.get(id.as_str()).map(|set| set.name.clone()).ok_or_else(|| {
+                            anyhow!(
+                                "persona {} names secret set {}, which tumpel secret-set list does not show",
+                                *persona.name,
+                                **id
+                            )
+                        })
+                    })
+                    .collect::<Result<_>>()?;
                 let connector_names = persona
                     .connector_ids
                     .iter()
@@ -528,8 +586,8 @@ pub fn starter(live: &Live) -> Result<TenantConfig> {
                             })
                     })
                     .collect::<Result<_>>()?;
-                Ok(ConfigPersona {
-                    box_retention: Some(persona.box_retention),
+                Ok(ConfigPersona::Names(ConfigPersonaWithSecretSetNames {
+                    box_retention: Some(persona.box_retention.clone()),
                     box_memory_mib: persona.box_memory_mib,
                     box_disk_mib: persona.box_disk_mib,
                     connector_names,
@@ -537,21 +595,21 @@ pub fn starter(live: &Live) -> Result<TenantConfig> {
                         .files
                         .iter()
                         .map(|file| {
-                            let from = starter_path(&persona.name, held_path(file));
+                            let from = starter_path(&persona.name, held_path(file, endpoint)?);
                             Ok(ConfigPersonaFile {
                                 from: from
                                     .clone()
                                     .try_into()
                                     .map_err(|error| anyhow!("{from} is not a usable local path: {error}"))?,
-                                path: held_path(file).clone(),
+                                path: held_path(file, endpoint)?.clone(),
                             })
                         })
                         .collect::<Result<_>>()?,
-                    harness: persona.harness,
+                    harness: persona.harness.clone(),
                     name: persona.name.clone(),
-                    secret_set_name: secret_set.name.clone(),
+                    secret_set_names,
                     tumpel_mcp: Some(persona.tumpel_mcp),
-                })
+                }))
             })
             .collect::<Result<_>>()?,
         secret_sets,
@@ -560,19 +618,11 @@ pub fn starter(live: &Live) -> Result<TenantConfig> {
             .iter()
             .filter(|pin| pin.pinned)
             .map(|pin| HarnessPinCreate {
-                harness: pin.harness,
+                harness: pin.harness.clone(),
                 harness_version: pin.harness_version.clone(),
             })
             .collect(),
-        hosts: live
-            .hosts
-            .iter()
-            .filter(|host| host.state != HostState::Revoked)
-            .map(|host| ConfigHost {
-                host_id: host.host_id.clone(),
-                labels: host.labels.clone(),
-            })
-            .collect(),
+        hosts: starter_hosts(&live.hosts, endpoint)?,
     })
 }
 
@@ -590,12 +640,67 @@ pub fn write_new(file: &Path, config: &TenantConfig) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{expiry_values, parse, schema_errors, starter_triggers};
+    use super::{expiry_values, parse, schema_errors, starter, starter_triggers, Live};
     use serde_json::json;
     use std::path::PathBuf;
     use tumpel_api::types::{ConfigExpiry, ConfigSecret};
 
     const EXPIRY_VARIABLE: &str = "TUMPEL_TEST_TOKEN_EXPIRES_AT";
+
+    #[test]
+    fn init_names_every_secret_set_of_a_persona() {
+        let secret_set = |id: &str, name: &str| {
+            serde_json::from_value(json!({
+                "secretSetId": id,
+                "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                "name": name,
+                "keys": [],
+                "createdAt": 1,
+                "updatedAt": 1
+            }))
+            .expect("a secret set")
+        };
+        let live = Live {
+            personas: vec![serde_json::from_value(json!({
+                "personaId": "7d0f0b8e-0000-4000-8000-000000000001",
+                "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
+                "name": "reviewer",
+                "harness": "ClaudeCode",
+                "secretSetId": "7d0f0b8e-0000-4000-8000-000000000002",
+                "secretSetIds": ["7d0f0b8e-0000-4000-8000-000000000002", "7d0f0b8e-0000-4000-8000-000000000003"],
+                "toolIds": [],
+                "boxRetention": "Auto",
+                "connectorIds": [],
+                "files": [],
+                "tumpelMcp": false,
+                "createdAt": 1,
+                "updatedAt": 1
+            }))
+            .expect("a persona")],
+            secret_sets: vec![
+                secret_set("7d0f0b8e-0000-4000-8000-000000000003", "openrouter"),
+                secret_set("7d0f0b8e-0000-4000-8000-000000000002", "github"),
+            ],
+            pins: Vec::new(),
+            hosts: Vec::new(),
+            connectors: Vec::new(),
+            triggers: Vec::new(),
+        };
+
+        let written = starter(&live, "https://example.test").expect("every set of the persona is live");
+        assert_eq!(
+            serde_json::to_value(written.personas).expect("config personas serialize"),
+            json!([{
+                "name": "reviewer",
+                "harness": "ClaudeCode",
+                "boxRetention": "Auto",
+                "connectorNames": [],
+                "files": [],
+                "secretSetNames": ["github", "openrouter"],
+                "tumpelMcp": false
+            }])
+        );
+    }
 
     #[test]
     fn init_writes_each_live_trigger_naming_its_persona_by_name() {
@@ -605,6 +710,8 @@ mod tests {
             "name": "reviewer",
             "harness": "ClaudeCode",
             "secretSetId": "7d0f0b8e-0000-4000-8000-000000000002",
+            "secretSetIds": ["7d0f0b8e-0000-4000-8000-000000000002"],
+            "toolIds": [],
             "boxRetention": "Auto",
             "connectorIds": [],
             "files": [],
@@ -618,7 +725,7 @@ mod tests {
             "event": "status",
             "conditions": [{ "field": "state", "values": ["pending"] }]
         });
-        let trigger = |persona_id: &str| {
+        let trigger = |persona_id: &str, source: serde_json::Value| {
             serde_json::from_value(json!({
                 "triggerId": "7d0f0b8e-0000-4000-8000-000000000003",
                 "tenantId": "7d0f0b8e-0000-4000-8000-000000000009",
@@ -634,8 +741,12 @@ mod tests {
             .expect("a trigger")
         };
 
-        let written = starter_triggers(&personas, &[trigger("7d0f0b8e-0000-4000-8000-000000000001")])
-            .expect("the trigger's persona is live");
+        let written = starter_triggers(
+            &personas,
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone())],
+            "https://example.test",
+        )
+        .expect("the trigger's persona is live");
         assert_eq!(
             serde_json::to_value(written).expect("config triggers serialize"),
             json!([{
@@ -646,7 +757,50 @@ mod tests {
                 "prompt": "Review {{target_url}}."
             }])
         );
-        assert!(starter_triggers(&personas, &[trigger("7d0f0b8e-0000-4000-8000-000000000005")]).is_err());
+        assert!(starter_triggers(
+            &personas,
+            &[trigger("7d0f0b8e-0000-4000-8000-000000000005", source.clone())],
+            "https://example.test"
+        )
+        .is_err());
+        let mut targeted = trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone());
+        targeted.session_id = Some("7d0f0b8e-0000-4000-8000-000000000007".parse().expect("a session id"));
+        let written = starter_triggers(
+            &personas,
+            &[
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", source.clone()),
+                targeted,
+            ],
+            "https://example.test",
+        )
+        .expect("a targeted trigger is skipped on its own");
+        assert_eq!(
+            serde_json::to_value(written).expect("config triggers serialize"),
+            json!([{
+                "name": "agent-review",
+                "source": source,
+                "personaName": "reviewer",
+                "model": "claude-opus-5-5",
+                "prompt": "Review {{target_url}}."
+            }])
+        );
+        let schedule = json!({"kind": "Schedule", "repository": "https://github.com/example/project",
+                               "when": {"expression": "0 7 * * *", "kind": "Cron", "timeZone": "UTC"},
+                               "state": {"kind": "Armed", "nextRunAt": "2026-12-10T06:00:00Z"},
+                               "lastRun": {"kind": "Never"}});
+        let written = starter_triggers(
+            &personas,
+            &[
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", source),
+                trigger("7d0f0b8e-0000-4000-8000-000000000001", schedule),
+            ],
+            "https://example.test",
+        )
+        .expect("the tenant's triggers stay as they are");
+        assert_eq!(
+            serde_json::to_value(written).expect("config triggers serialize"),
+            json!([])
+        );
     }
 
     fn config_with_expiry_from_env(name: &str) -> PathBuf {
@@ -738,7 +892,7 @@ mod tests {
         });
         let errors = schema_errors(&document).expect("the schema compiles");
         assert_eq!(errors.len(), 3, "{errors:#?}");
-        for pointer in ["/: ", "/personas/0/name: ", "/secretSets/0/secrets/0: "] {
+        for pointer in ["/: ", "/personas/0: ", "/secretSets/0/secrets/0: "] {
             assert!(
                 errors.iter().any(|error| error.starts_with(pointer)),
                 "no error at {pointer} in {errors:#?}"

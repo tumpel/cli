@@ -8,4 +8,4 @@
 6. Parse external input with serde into a typed struct at the boundary. Never pass a `serde_json::Value` past it.
 7. Use the API types `tumpel-api` provides. Never hand-write one. A missing type is a change in tumpel/protocol, then a bump of the pinned `tumpel-api`.
 8. Silence a lint with `#[expect(lint, reason = "...")]` on the narrowest item. Only generated code carries `#[allow]`.
-9. `npm run clippy` (pedantic, warnings as errors) and `npm run fmt:check` pass. `npm run fix` formats.
+9. CI runs Clippy with pedantic lints and warnings as errors, and checks Rust formatting. `just fix` formats.

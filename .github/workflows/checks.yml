@@ -35,13 +35,17 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+      - uses: extractions/setup-just@v4
+        with:
+          just-version: 1.59.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - if: steps.changes.outputs.code == 'false'
         name: Run the comments and secrets checks
-        run: npm run comments:check && npm run secrets:check
+        run: just comments-check secrets-check
 
       - if: steps.changes.outputs.code == 'true'
         name: Install the pinned Rust toolchain
@@ -51,7 +55,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - if: steps.changes.outputs.code == 'true'
-        run: npm run check
+        run: just check
 
       - if: steps.changes.outputs.code == 'true'
-        run: npm test
+        name: Run Clippy
+        run: cargo clippy --profile ci --all-targets -- -D warnings
+
+      - if: steps.changes.outputs.code == 'true'
+        name: Run the Rust tests
+        run: cargo test --profile ci
