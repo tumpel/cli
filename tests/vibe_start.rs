@@ -24,17 +24,20 @@ fn persona(harness: &str) -> Value {
     })
 }
 
-fn session() -> Value {
+fn started_session() -> Value {
+    let turn = json!({"state": "Offered", "turnId": SESSION, "sessionId": SESSION, "tenantId": TENANT,
+                      "boxId": TENANT, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
     json!({
-        "state": "Idle", "sessionId": SESSION, "name": "wise owl", "tenantId": TENANT, "principalId": TENANT,
-        "personaId": PERSONA, "boxId": TENANT, "hostId": TENANT, "harness": "MistralAgent", "harnessVersion": "3.2.0",
-        "model": "mistral-medium-3.5", "origin": {"kind": "Prompt"}, "tags": ["team:payments"],
-        "startedBy": {"kind": "Person", "principalId": TENANT},
-        "repository": "https://github.com/example/project", "boxRetention": "Warm",
-        "lastTurnId": SESSION, "lastTurnAt": "2026-12-07T00:00:00Z", "lastTurnState": "Offered",
-        "lastTurn": {"state": "Offered", "turnId": SESSION, "sessionId": SESSION, "tenantId": TENANT,
-                     "boxId": TENANT, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
-        "createdAt": 1, "updatedAt": 1
+        "session": {
+            "state": "Idle", "sessionId": SESSION, "name": "wise owl", "tenantId": TENANT, "principalId": TENANT,
+            "personaId": PERSONA, "boxId": TENANT, "hostId": TENANT, "harness": "MistralAgent", "harnessVersion": "3.2.0",
+            "model": "mistral-medium-3.5", "origin": {"kind": "Prompt"}, "tags": ["team:payments"],
+            "startedBy": {"kind": "Person", "principalId": TENANT},
+            "repository": "https://github.com/example/project", "boxRetention": "Warm",
+            "lastTurnId": SESSION, "lastTurnAt": "2026-12-07T00:00:00Z", "lastTurnState": "Offered",
+            "lastTurn": turn, "createdAt": 1, "updatedAt": 1
+        },
+        "turn": turn
     })
 }
 
@@ -91,7 +94,7 @@ async fn vibe_start_sends_the_request_of_session_start_for_a_vibe_persona() {
     let credentials = directory.path().join("env");
     std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
 
-    let (endpoint, served) = support::serve(vec![answer(&session())]).await;
+    let (endpoint, served) = support::serve(vec![answer(&started_session())]).await;
     let session_start = tokio::time::timeout(
         Duration::from_secs(10),
         Command::new(env!("CARGO_BIN_EXE_tumpel"))
@@ -109,7 +112,7 @@ async fn vibe_start_sends_the_request_of_session_start_for_a_vibe_persona() {
     .unwrap();
     let session_start_requests = served.await.unwrap();
 
-    let (endpoint, served) = support::serve(vec![answer(&persona("MistralAgent")), answer(&session())]).await;
+    let (endpoint, served) = support::serve(vec![answer(&persona("MistralAgent")), answer(&started_session())]).await;
     let vibe_start = tokio::time::timeout(
         Duration::from_secs(10),
         Command::new(env!("CARGO_BIN_EXE_tumpel"))
@@ -141,9 +144,11 @@ async fn vibe_start_sends_the_request_of_session_start_for_a_vibe_persona() {
         .concat()
     );
     assert_eq!(vibe_start.status.code(), Some(0));
+    assert_eq!(String::from_utf8(session_start.stderr.clone()).unwrap(), "");
+    assert_eq!(vibe_start.stderr, session_start.stderr);
     assert_eq!(
-        String::from_utf8(vibe_start.stderr).unwrap(),
-        format!("wise owl ({SESSION})\n")
+        serde_json::from_slice::<Value>(&vibe_start.stdout).unwrap(),
+        started_session()
     );
     assert_eq!(vibe_start.stdout, session_start.stdout);
     assert_eq!(session_start.status.code(), Some(0));
