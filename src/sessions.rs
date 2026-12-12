@@ -1,6 +1,6 @@
 use crate::{
     answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SessionStartArgs,
-    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand,
+    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
@@ -9,8 +9,8 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
 use tumpel_api::types::{
-    BoxRetention, EntityId, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag, SessionTags,
-    SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
+    BoxRetention, EntityId, Harness, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag,
+    SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
 };
 use tumpel_api::Client;
 
@@ -194,6 +194,24 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             trigger,
         } => list(&client, &endpoint, state, host_id, last_turn_before, &tag, trigger).await,
     }
+}
+
+pub async fn vibe(command: VibeCommand) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let endpoint = credentials.endpoint;
+    let VibeCommand::Start(args) = command;
+    let persona_id = id("--persona-id", &args.persona_id)?;
+    let persona = answered(client.personas_get(&persona_id).await, || {
+        format!("{endpoint}/v1/personas/{persona_id}")
+    })?;
+    if persona.harness != Harness::MistralAgent {
+        return Err(UsageError(format!(
+            "persona {persona_id} runs {}, not Mistral Vibe; pass a persona that runs MistralAgent, or start it with tumpel session start",
+            persona.harness
+        ))
+        .into());
+    }
+    start(&client, &endpoint, &args).await
 }
 
 async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Result<()> {
