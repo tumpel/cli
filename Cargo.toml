@@ -22,6 +22,7 @@ hostname = "0.4.2"
 jsonschema = { version = "0.61.2", default-features = false }
 reqwest = { version = "0.13.4", features = ["json"] }
 ring = "0.17.14"
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt", "macros", "time", "net", "signal"] }
