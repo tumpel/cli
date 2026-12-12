@@ -560,7 +560,7 @@ struct PersonaPatchFields {
     /// The memory in MiB of each box the persona's sessions boot, from 512 up to 65536.
     #[arg(long)]
     box_memory_mib: Option<i32>,
-    /// The disk in MiB of each box the persona's sessions boot, from 32768 up to 262144.
+    /// The disk in MiB of each box the persona's sessions boot, from 1024 up to 262144.
     #[arg(long)]
     box_disk_mib: Option<i32>,
     /// What happens to a session's box after each turn: Off, Warm or Auto.
@@ -617,7 +617,7 @@ struct PersonaFields {
     /// The memory in MiB of each box the persona's sessions boot, from 512 up to 65536; left out, boxes get 2048.
     #[arg(long)]
     box_memory_mib: Option<i32>,
-    /// The disk in MiB of each box the persona's sessions boot, from 32768 up to 262144; left out, boxes get 32768.
+    /// The disk in MiB of each box the persona's sessions boot, from 1024 up to 262144; left out, boxes get 131072.
     #[arg(long)]
     box_disk_mib: Option<i32>,
     /// What happens to a session's box after each turn: Off tears it down, Warm keeps it until a stop, Auto keeps it until placement needs the room; left out, Auto.
