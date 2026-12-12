@@ -13,7 +13,7 @@ async fn mistral_sign_in_starts_a_sign_in_for_the_secret_set_and_prints_the_link
     let sign_in = json!({
         "mistralSignInId": SIGN_IN, "tenantId": TENANT, "principalId": TENANT, "secretSetId": SECRET_SET,
         "status": {"state": "AwaitingSignIn", "signInUrl": "https://console.mistral.ai/vibe/sign-in/abc",
-                   "expiresAt": "2026-12-07T12:10:00+00:00"},
+                   "expiresAt": "2026-12-07T12:10:00Z"},
         "createdAt": 1, "updatedAt": 1
     });
     let response = format!(
@@ -61,7 +61,7 @@ async fn mistral_get_sign_in_reads_the_sign_in_and_prints_why_it_failed() {
         "mistralSignInId": SIGN_IN, "tenantId": TENANT, "principalId": TENANT, "secretSetId": SECRET_SET,
         "status": {"state": "Failed", "reason": "Denied",
                    "detail": "The sign-in was denied on the Mistral page. Start a new sign-in and approve it.",
-                   "failedAt": "2026-12-07T12:05:00+00:00"},
+                   "failedAt": "2026-12-07T12:05:00Z"},
         "createdAt": 1, "updatedAt": 2
     });
     let response = format!(
