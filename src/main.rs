@@ -3,6 +3,7 @@ mod claude_setups;
 mod config;
 mod connections;
 mod connectors;
+mod crews;
 mod events;
 mod limits;
 mod members;
@@ -125,6 +126,11 @@ enum Command {
     Session {
         #[command(subcommand)]
         command: SessionCommand,
+    },
+    /// Create, list, read, update or delete the crews: the personas a foreman hands work to, and who picks among them.
+    Crew {
+        #[command(subcommand)]
+        command: CrewCommand,
     },
     /// Create, list, get, pause, resume, delete or complete the subscriptions that send a session a turn when its crew records an event.
     Subscription {
@@ -948,6 +954,65 @@ struct TriggerFields {
     /// With --connector, --cron or --at and no --session, the repository every session it starts runs on, such as `https://github.com/owner/name`.
     #[arg(long, conflicts_with_all = ["session_id", "source"])]
     repository: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum CrewCommand {
+    /// Create a crew from a `CrewCreate` JSON file, or from --name, --foreman-persona-id, --member and --arbiter-id.
+    #[command(group(ArgGroup::new("input").required(true).args(["file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["file"])))]
+    Create {
+        /// The `CrewCreate` JSON file.
+        #[arg(long, conflicts_with = "CrewFields")]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<CrewFields>,
+    },
+    /// List the tenant's crews.
+    List,
+    /// Show one crew.
+    Get {
+        /// The `crewId` that tumpel crew list prints.
+        crew_id: String,
+    },
+    /// Replace a crew's name, foreman, members and picker with a `CrewUpdate` JSON file, or with the same flags as create.
+    #[command(group(ArgGroup::new("input").required(true).args(["file", "name"])))]
+    #[command(group(ArgGroup::new("given").args(["file"])))]
+    Update {
+        /// The `crewId` that tumpel crew list prints.
+        crew_id: String,
+        /// The `CrewUpdate` JSON file.
+        #[arg(long, conflicts_with = "CrewFields")]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<CrewFields>,
+    },
+    /// Delete a crew.
+    Delete {
+        /// The `crewId` that tumpel crew list prints.
+        crew_id: String,
+    },
+}
+
+#[derive(Args)]
+struct CrewFields {
+    /// The crew name, unique in the tenant.
+    #[arg(long, required = false, required_unless_present = "given")]
+    name: String,
+    /// The `personaId` the crew's foreman sessions run; tumpel persona list prints it.
+    #[arg(long, required = false, required_unless_present = "given")]
+    foreman_persona_id: String,
+    /// A member as `<personaId>,<model>,<description>`, such as `<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast`. Repeat it for each member, in the order the crew offers them.
+    #[arg(
+        long,
+        value_name = "PERSONA_ID,MODEL,DESCRIPTION",
+        required = false,
+        required_unless_present = "given"
+    )]
+    member: Vec<String>,
+    /// The `arbiterId` of the arbiter that picks the member for a task. Left out, the foreman picks.
+    #[arg(long)]
+    arbiter_id: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -2000,6 +2065,7 @@ fn main() -> ExitCode {
             Command::Github { command } => github(command).await,
             Command::Config { command } => tenant_config(command).await,
             Command::Session { command } => sessions::session(command).await,
+            Command::Crew { command } => crews::crew(command).await,
             Command::Subscription { command } => subscriptions::subscription(command).await,
             Command::Trigger { command } => triggers::trigger(command).await,
             Command::Turn { command } => sessions::turn(command).await,
