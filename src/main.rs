@@ -300,8 +300,8 @@ enum HostCommand {
         #[arg(long)]
         remove: Vec<String>,
     },
-    /// Rename a host or change how far placement may oversubscribe its memory and disk; prints the host.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "memory_oversubscription_percent", "disk_oversubscription_percent"])))]
+    /// Rename a host, change how far placement may oversubscribe its memory and disk, or pause and resume placement on it; prints the host.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "memory_oversubscription_percent", "disk_oversubscription_percent", "placement"])))]
     Patch {
         /// The `hostId` that tumpel host list prints.
         host_id: String,
@@ -314,6 +314,9 @@ enum HostCommand {
         /// How far beyond its disk budget placement may reserve box disks on the host, in percent (0 to 300).
         #[arg(long, value_parser = clap::value_parser!(i32).range(0..=300))]
         disk_oversubscription_percent: Option<i32>,
+        /// Paused puts no new boxes on the host while its running boxes finish; Open lets placement use it again.
+        #[arg(long, value_parser = ["Open", "Paused"])]
+        placement: Option<String>,
     },
     /// Revoke a host: its channel closes and it cannot connect again.
     Revoke {
@@ -1815,6 +1818,7 @@ async fn host(command: HostCommand) -> Result<()> {
             name,
             memory_oversubscription_percent,
             disk_oversubscription_percent,
+            placement,
         } => {
             resources::host_patch(
                 &client,
@@ -1822,6 +1826,7 @@ async fn host(command: HostCommand) -> Result<()> {
                 name,
                 memory_oversubscription_percent,
                 disk_oversubscription_percent,
+                placement,
             )
             .await
         }
