@@ -499,7 +499,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
                 name: trigger.name.clone(),
                 persona_name: (*persona_name).clone(),
                 prompt: trigger.prompt.clone(),
-                source: source.clone(),
+                source: source.clone().into(),
             }))
         })
         .collect()
