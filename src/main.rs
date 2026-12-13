@@ -389,12 +389,12 @@ enum PersonaCommand {
         persona_id: String,
     },
     /// Replace a persona with a `PersonaUpdate` JSON file, or change the parts its flags name; --persona-file replaces the whole file set.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])))]
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])))]
     Update {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
         /// The `PersonaUpdate` JSON file.
-        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])]
+        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])]
         file: Option<PathBuf>,
         /// A persona file as `<path in the harness home>=<local file>`; repeat it for each file. Left out, the files stay.
         #[arg(long, value_name = "PATH=LOCAL")]
@@ -406,7 +406,7 @@ enum PersonaCommand {
         fields: PersonaPatchFields,
     },
     /// Change the persona fields its flags name; every other field and every file stays.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "box_retention", "tumpel_mcp"])))]
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])))]
     Patch {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
@@ -566,6 +566,9 @@ struct PersonaPatchFields {
     /// The disk in MiB of each box the persona's sessions boot, from 1024 up to 262144.
     #[arg(long)]
     box_disk_mib: Option<i32>,
+    /// The longest in seconds a box of the persona's sessions stays idle before the host suspends it; 0 means no maximum.
+    #[arg(long)]
+    max_idle_seconds: Option<i32>,
     /// What happens to a session's box after each turn: Off, Warm or Auto.
     #[arg(long, value_name = "Off|Warm|Auto")]
     box_retention: Option<String>,
@@ -623,6 +626,9 @@ struct PersonaFields {
     /// The disk in MiB of each box the persona's sessions boot, from 1024 up to 262144; left out, boxes get 131072.
     #[arg(long)]
     box_disk_mib: Option<i32>,
+    /// The longest in seconds a box of the persona's sessions stays idle before the host suspends it; 0 means no maximum. Left out, Auto boxes idle for the host default and Warm boxes stay.
+    #[arg(long)]
+    max_idle_seconds: Option<i32>,
     /// What happens to a session's box after each turn: Off tears it down, Warm keeps it until a stop, Auto keeps it until placement needs the room; left out, Auto.
     #[arg(long, value_name = "Off|Warm|Auto")]
     box_retention: Option<String>,
