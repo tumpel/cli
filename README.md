@@ -94,6 +94,14 @@ tumpel subscription create --session-id "wise owl" --prompt "Review each pull re
   --expires-at 2026-12-31T00:00:00Z
 ```
 
+Name a crew a foreman hands work to. Each `--member` is a persona, a model and the line that says what work it is for. Left out, `--arbiter-id` lets the foreman pick the member itself:
+
+```sh
+tumpel crew create --name web --foreman-persona-id <personaId> \
+  --member "<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast" \
+  --member "<personaId>,claude-opus-5-5,Hard bugs and refactors"
+```
+
 ## Claude Code plugin
 
 The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
