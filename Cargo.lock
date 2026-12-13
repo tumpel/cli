@@ -2146,7 +2146,7 @@ dependencies = [
 [[package]]
 name = "tumpel-api"
 version = "0.20.1"
-source = "git+https://github.com/tumpel/protocol?tag=v2.0.0-rc.7#46f6893d1bec3fa9f39e491ff77137ff1735a80d"
+source = "git+https://github.com/tumpel/protocol?tag=v2.0.0-rc.8#232b9eb16e8f9e896118bbee9a62c9bcc09c931c"
 dependencies = [
  "chrono",
  "progenitor-client",
