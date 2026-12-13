@@ -439,6 +439,7 @@ async fn host_patch_sends_each_flag_alone_and_prints_a_future_presence() {
             "300",
             r#"{"diskOversubscriptionPercent":300}"#,
         ),
+        ("--placement", "Paused", r#"{"placement":"Paused"}"#),
     ] {
         let stdout = http(
             &["host", "patch", ID, flag, value],
@@ -450,6 +451,43 @@ async fn host_patch_sends_each_flag_alone_and_prints_a_future_presence() {
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
     }
+}
+
+#[tokio::test]
+async fn host_list_notes_a_paused_host_and_keeps_hosts_with_a_future_or_missing_placement() {
+    let open = json!({
+        "presence": "Online", "hostId": ID, "tenantId": ID, "name": "open-host",
+        "state": "Online", "health": "Healthy", "reportedHealth": "Healthy", "labels": [], "architecture": "Amd64",
+        "cpuCount": 16, "memoryBytes": 68_719_476_736_u64, "publicKey": "host-key", "supervisorVersion": "1.0.0",
+        "channelProtocol": {"state": "Reported", "channelProtocolOldest": 39, "channelProtocolVersion": 44},
+        "guestProtocol": {"state": "Reported", "guestProtocolOldest": 1, "guestProtocolVersion": 1},
+        "supervisorUpdateStep": {"state": "NotReported"}, "supervisorUpdateFailure": {"state": "NotReported"},
+        "memoryOversubscriptionPercent": 25, "diskOversubscriptionPercent": 0, "heardAt": "2026-12-04T00:00:00Z",
+        "negotiatedChannelProtocol": 44,
+        "usage": {"loadAverage": 1.0, "memoryAvailableMib": 34787, "memoryBudgetMib": 36130, "memoryHeldMib": 34816,
+                  "diskBudgetMib": 380_000, "diskHeldMib": 360_448},
+        "createdAt": 1, "updatedAt": 1
+    });
+    let mut paused = open.clone();
+    paused["hostId"] = json!(OTHER_ID);
+    paused["name"] = json!("paused-host");
+    paused["placement"] = json!("Paused");
+    let mut future = open.clone();
+    future["hostId"] = json!(THIRD_ID);
+    future["name"] = json!("future-host");
+    future["placement"] = json!("Draining");
+    let capacity = "memory 34816 of 45162 MiB admission budget held (36130 MiB budget, 25% oversubscription), about 5 more 2 GiB or 2 more 4 GiB boxes fit (estimate); disk 360448 of 380000 MiB admission budget held (380000 MiB budget, 0% oversubscription), 0 more 32 GiB box disks fit (reservation estimate)";
+    let stdout = http(
+        &["host", "list"],
+        &[("GET /v1/hosts HTTP/1.1", &json!([open, paused, future]))],
+        0,
+        true,
+        &format!("open-host: {capacity}\npaused-host: {capacity}\npaused-host: paused, takes no new boxes\nfuture-host: {capacity}\n"),
+    )
+    .await;
+    let printed: Vec<Value> = serde_json::from_str(&stdout).unwrap();
+    let placements: Vec<Option<&Value>> = printed.iter().map(|host| host.get("placement")).collect();
+    assert_eq!(placements, [None, Some(&json!("Paused")), Some(&json!("Draining"))]);
 }
 
 #[tokio::test]

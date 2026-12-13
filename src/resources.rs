@@ -10,12 +10,12 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostUsage, InlinePersonaFile,
-    InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite, PersonaPatch,
-    PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind,
-    SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText, SecretValue, SecretVariableValue,
-    SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource, SubscriptionTokenValue,
-    SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
+    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
+    InlinePersonaFile, InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite,
+    PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch,
+    RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText,
+    SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource,
+    SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
 };
 use tumpel_api::{Client, ClientInfo};
 
@@ -347,10 +347,23 @@ fn staged_update(host: &Host) -> Option<String> {
     ))
 }
 
+fn paused(host: &Host) -> Option<String> {
+    let (name, placement) = match host {
+        Host::OnlineHost(host) => (&host.name, &host.placement),
+        Host::DegradedHost(host) => (&host.name, &host.placement),
+        Host::OfflineHost(host) => (&host.name, &host.placement),
+        Host::Unrecognised(_) => return None,
+    };
+    (*placement == Some(HostPlacement::Paused)).then(|| format!("{name}: paused, takes no new boxes"))
+}
+
 pub async fn host_list(client: &Client) -> Result<()> {
     let listed = response(client.hosts_list().await, || format!("{}/v1/hosts", client.baseurl()))?;
     let notes: Vec<String> = match &listed {
-        ApiResponse::Answer(hosts) => hosts.iter().filter_map(capacity).collect(),
+        ApiResponse::Answer(hosts) => hosts
+            .iter()
+            .flat_map(|host| capacity(host).into_iter().chain(paused(host)))
+            .collect(),
         ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
     };
     print_json(&listed.shown()?)?;
@@ -366,12 +379,16 @@ pub async fn host_patch(
     name: Option<String>,
     memory_oversubscription_percent: Option<i32>,
     disk_oversubscription_percent: Option<i32>,
+    placement: Option<String>,
 ) -> Result<()> {
     let id = entity_id(&host_id, "host")?;
     let body = HostPatch {
         name: name.map(|name| parsed("--name", &name)).transpose()?,
         memory_oversubscription_percent,
         disk_oversubscription_percent,
+        placement: placement
+            .map(|placement| parsed("--placement", &placement))
+            .transpose()?,
     };
     print_json(&shown(client.hosts_patch(&id, &body).await, || {
         format!("{}/v1/hosts/{host_id}", client.baseurl())
