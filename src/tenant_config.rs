@@ -591,7 +591,7 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                     box_retention: Some(persona.box_retention.clone()),
                     box_memory_mib: persona.box_memory_mib,
                     box_disk_mib: persona.box_disk_mib,
-                    max_idle_seconds: NonZeroU32::new(persona.max_idle_seconds.map_or(0, i32::unsigned_abs)),
+                    max_idle_seconds: NonZeroU32::new(persona.max_idle_seconds.unwrap_or(0).max(0).unsigned_abs()),
                     connector_names,
                     files: persona
                         .files
