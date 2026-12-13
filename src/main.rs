@@ -473,7 +473,7 @@ enum ArbiterCommand {
         /// The new arbiter name.
         #[arg(long)]
         name: Option<String>,
-        /// The provider the control plane calls: TypeSafe or OpenRouter.
+        /// The provider the control plane calls: `TypeSafe` or `OpenRouter`.
         #[arg(long)]
         provider: Option<String>,
         /// The model as the provider names it.
@@ -516,10 +516,10 @@ struct ArbiterFields {
     /// The arbiter name, unique in the tenant.
     #[arg(long)]
     name: String,
-    /// The provider the control plane calls: TypeSafe or OpenRouter.
+    /// The provider the control plane calls: `TypeSafe` or `OpenRouter`.
     #[arg(long)]
     provider: String,
-    /// The model as the provider names it, such as `jev-latest` at TypeSafe or `typesafe/jev-1.14` at OpenRouter.
+    /// The model as the provider names it, such as `jev-latest` at `TypeSafe` or `typesafe/jev-1.14` at `OpenRouter`.
     #[arg(long)]
     model: String,
     /// The `secretSetId` that tumpel secret-set list prints; it holds the API key for the provider.

@@ -85,17 +85,16 @@ async fn run_arbiter(client: &Client, endpoint: &str, command: ArbiterCommand) -
         } => {
             let arbiter = id("arbiterId", &arbiter_id)?;
             let url = format!("{url}/{arbiter_id}");
-            let body = match file {
-                Some(file) => read_json(&file, "ArbiterUpdate")?,
-                None => {
-                    let current = answered(client.arbiters_get(&arbiter).await, || url.clone())?;
-                    ArbiterUpdate {
-                        model: model.map_or(Ok(current.model), |value| parsed("--model", &value))?,
-                        name: name.map_or(Ok(current.name), |value| parsed("--name", &value))?,
-                        provider: provider.map_or(Ok(current.provider), |value| parsed("--provider", &value))?,
-                        secret_set_id: secret_set_id
-                            .map_or(Ok(current.secret_set_id), |value| id("--secret-set-id", &value))?,
-                    }
+            let body = if let Some(file) = file {
+                read_json(&file, "ArbiterUpdate")?
+            } else {
+                let current = answered(client.arbiters_get(&arbiter).await, || url.clone())?;
+                ArbiterUpdate {
+                    model: model.map_or(Ok(current.model), |value| parsed("--model", &value))?,
+                    name: name.map_or(Ok(current.name), |value| parsed("--name", &value))?,
+                    provider: provider.map_or(Ok(current.provider), |value| parsed("--provider", &value))?,
+                    secret_set_id: secret_set_id
+                        .map_or(Ok(current.secret_set_id), |value| id("--secret-set-id", &value))?,
                 }
             };
             print_json(&shown(client.arbiters_update(&arbiter, &body).await, || url)?)
