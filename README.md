@@ -94,6 +94,28 @@ tumpel subscription create --session-id "wise owl" --prompt "Review each pull re
   --expires-at 2026-12-31T00:00:00Z
 ```
 
+## Arbiters
+
+An arbiter is a decision model that answers one question about a state by picking one of your choices. It runs no session and no box. Its API key is an ApiKey member of a secret set. A key that `tumpel openrouter authorize` stores works as it is, with the OpenRouter provider. To paste a TypeSafe key instead, pipe it on stdin:
+
+```sh
+tumpel secret-set set-member api-key <secretSetId> --name TYPESAFE_API_KEY --provider TypeSafe --stdin < typesafe-key.txt
+tumpel arbiter create --name judge --provider TypeSafe --model jev-latest --secret-set-id <secretSetId>
+```
+
+Ask it a question. Pass `--state-file` for a long state, or `--file` with a `RulingRequest` JSON file:
+
+```sh
+tumpel arbiter rule <arbiterId> --question "Should the turn run again?" --state "The box ran out of memory" \
+  --choice "retry=The failure is transient" --choice "leave=The failure is in the code"
+```
+
+Once you know how the work went, record whether you followed the ruling:
+
+```sh
+tumpel ruling outcome <rulingId> --followed --result Succeeded --note "The retry passed"
+```
+
 ## Claude Code plugin
 
 The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:

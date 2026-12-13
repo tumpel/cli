@@ -1,3 +1,4 @@
+mod arbiters;
 mod bundle;
 mod claude_setups;
 mod config;
@@ -100,6 +101,16 @@ enum Command {
     Persona {
         #[command(subcommand)]
         command: PersonaCommand,
+    },
+    /// Create, list, read, update or delete arbiters, the decision models that answer one question with a ruling, and ask them.
+    Arbiter {
+        #[command(subcommand)]
+        command: ArbiterCommand,
+    },
+    /// List and read the rulings arbiters gave, and record what came of one.
+    Ruling {
+        #[command(subcommand)]
+        command: RulingCommand,
     },
     /// Create, list, read, update, delete, connect or disconnect the remote MCP servers personas reach (Owner only to change).
     Connector {
@@ -430,6 +441,134 @@ enum PersonaCommand {
     UploadFile {
         /// The local file to upload.
         file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum ArbiterCommand {
+    /// Create an arbiter from an `ArbiterCreate` JSON file, or from --name, --provider, --model and --secret-set-id.
+    #[command(group(ArgGroup::new("source").required(true).args(["file", "name"])))]
+    Create {
+        /// The `ArbiterCreate` JSON file.
+        #[arg(long, conflicts_with = "ArbiterFields")]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        fields: Option<ArbiterFields>,
+    },
+    /// List the tenant's arbiters.
+    List,
+    /// Show one arbiter.
+    Get {
+        /// The `arbiterId` that tumpel arbiter list prints.
+        arbiter_id: String,
+    },
+    /// Replace an arbiter with an `ArbiterUpdate` JSON file, or change the fields its flags name; every other field stays.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "provider", "model", "secret_set_id"])))]
+    Update {
+        /// The `arbiterId` that tumpel arbiter list prints.
+        arbiter_id: String,
+        /// The `ArbiterUpdate` JSON file.
+        #[arg(long, conflicts_with_all = ["name", "provider", "model", "secret_set_id"])]
+        file: Option<PathBuf>,
+        /// The new arbiter name.
+        #[arg(long)]
+        name: Option<String>,
+        /// The provider the control plane calls: TypeSafe or OpenRouter.
+        #[arg(long)]
+        provider: Option<String>,
+        /// The model as the provider names it.
+        #[arg(long)]
+        model: Option<String>,
+        /// The `secretSetId` whose API key for the provider authenticates the call.
+        #[arg(long)]
+        secret_set_id: Option<String>,
+    },
+    /// Delete an arbiter and its rulings.
+    Delete {
+        /// The `arbiterId` that tumpel arbiter list prints.
+        arbiter_id: String,
+    },
+    /// Ask an arbiter one question about a state, from a `RulingRequest` JSON file or from --question, --state and --choice, and print its ruling.
+    #[command(group(ArgGroup::new("state_source").required(true).args(["file", "state", "state_file"])))]
+    Rule {
+        /// The `arbiterId` that tumpel arbiter list prints.
+        arbiter_id: String,
+        /// The `RulingRequest` JSON file.
+        #[arg(long, conflicts_with_all = ["question", "choice"])]
+        file: Option<PathBuf>,
+        /// The question, such as "Is this foreman stuck?".
+        #[arg(long, required_unless_present = "file")]
+        question: Option<String>,
+        /// What the question is about, such as a task prompt or a turn failure.
+        #[arg(long)]
+        state: Option<String>,
+        /// A file holding the state.
+        #[arg(long)]
+        state_file: Option<PathBuf>,
+        /// A choice the arbiter may pick, as `<key>=<when it applies>`; repeat it for each choice, at least two.
+        #[arg(long = "choice", value_name = "KEY=DESCRIPTION", required_unless_present = "file")]
+        choice: Vec<String>,
+    },
+}
+
+#[derive(Args)]
+struct ArbiterFields {
+    /// The arbiter name, unique in the tenant.
+    #[arg(long)]
+    name: String,
+    /// The provider the control plane calls: TypeSafe or OpenRouter.
+    #[arg(long)]
+    provider: String,
+    /// The model as the provider names it, such as `jev-latest` at TypeSafe or `typesafe/jev-1.14` at OpenRouter.
+    #[arg(long)]
+    model: String,
+    /// The `secretSetId` that tumpel secret-set list prints; it holds the API key for the provider.
+    #[arg(long)]
+    secret_set_id: String,
+}
+
+#[derive(Subcommand)]
+enum RulingCommand {
+    /// List rulings, newest first, without their state, choices and probabilities.
+    List {
+        /// Only the rulings of this arbiter.
+        #[arg(long)]
+        arbiter_id: Option<String>,
+        /// Only the rulings a turn of this session asked for; the sessionId or name tumpel session list prints.
+        #[arg(long)]
+        session_id: Option<String>,
+        /// Only the rulings after this `rulingId`, the last one the previous page printed.
+        #[arg(long)]
+        after: Option<String>,
+        /// The most rulings to print.
+        #[arg(long)]
+        limit: Option<NonZeroU32>,
+    },
+    /// Show one ruling with its state, choices, probabilities and outcome.
+    Get {
+        /// The `rulingId` that tumpel ruling list prints.
+        ruling_id: String,
+    },
+    /// Record, or replace, what you did with a ruling and how the work turned out, from a `RulingOutcomeWrite` JSON file or from its flags.
+    #[command(group(ArgGroup::new("verdict").required(true).args(["file", "followed", "overruled_by"])))]
+    Outcome {
+        /// The `rulingId` that tumpel ruling list prints.
+        ruling_id: String,
+        /// The `RulingOutcomeWrite` JSON file.
+        #[arg(long, conflicts_with_all = ["result", "note"])]
+        file: Option<PathBuf>,
+        /// You took the choice the arbiter picked.
+        #[arg(long)]
+        followed: bool,
+        /// You took another choice: its key.
+        #[arg(long, value_name = "KEY")]
+        overruled_by: Option<String>,
+        /// How the work turned out: Succeeded, Failed or Abandoned.
+        #[arg(long, required_unless_present = "file")]
+        result: Option<String>,
+        /// A note on the outcome.
+        #[arg(long, required_unless_present = "file")]
+        note: Option<String>,
     },
 }
 
@@ -1995,6 +2134,8 @@ fn main() -> ExitCode {
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
             Command::Persona { command } => resources::personas(command).await,
+            Command::Arbiter { command } => arbiters::arbiter(command).await,
+            Command::Ruling { command } => arbiters::ruling(command).await,
             Command::Connector { command } => connectors::connector(command).await,
             Command::SecretSet { command } => resources::secret_sets(command).await,
             Command::Github { command } => github(command).await,
