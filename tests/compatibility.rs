@@ -1078,3 +1078,144 @@ async fn trigger_create_prints_a_reached_trigger_limit_plainly() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
     assert_eq!(served.await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn persona_create_sends_max_idle_seconds_only_when_the_flag_is_given() {
+    let created = json!({"personaId": ID, "tenantId": ID, "name": "foreman", "harness": "Codex",
+                         "secretSetId": ID, "secretSetIds": [ID], "toolIds": [], "boxRetention": "Auto",
+                         "connectorIds": [], "files": [], "tumpelMcp": false, "createdAt": 1, "updatedAt": 1});
+    let create = [
+        "persona",
+        "create",
+        "--name",
+        "foreman",
+        "--harness",
+        "Codex",
+        "--secret-set-id",
+        ID,
+        "--no-connectors",
+    ];
+    let stdout = http(
+        &create,
+        &[(&format!(r#"POST /v1/personas HTTP/1.1 {{"connectorIds":[],"harness":"Codex","name":"foreman","secretSetId":"{ID}"}}"#), &created)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), created);
+    let mut cleared = created.clone();
+    cleared["maxIdleSeconds"] = json!(0);
+    http(
+        &[&create[..], &["--max-idle-seconds", "0"]].concat(),
+        &[(&format!(r#"POST /v1/personas HTTP/1.1 {{"connectorIds":[],"harness":"Codex","maxIdleSeconds":0,"name":"foreman","secretSetId":"{ID}"}}"#), &cleared)],
+        0,
+        false,
+        "",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn persona_update_sends_max_idle_seconds_only_when_the_flag_is_given() {
+    let current = json!({"personaId": ID, "tenantId": ID, "name": "foreman", "harness": "Codex",
+                         "secretSetId": ID, "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm",
+                         "connectorIds": [], "files": [], "tumpelMcp": false, "maxIdleSeconds": 600,
+                         "createdAt": 1, "updatedAt": 1});
+    http(
+        &["persona", "update", ID, "--name", "foreman"],
+        &[
+            (&format!("GET /v1/personas/{ID} HTTP/1.1"), &current),
+            (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"name":"foreman","tumpelMcp":false}}"#), &current),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    http(
+        &["persona", "update", ID, "--max-idle-seconds", "0"],
+        &[
+            (&format!("GET /v1/personas/{ID} HTTP/1.1"), &current),
+            (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"maxIdleSeconds":0,"name":"foreman","tumpelMcp":false}}"#), &current),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn persona_patch_sends_max_idle_seconds_only_when_the_flag_is_given() {
+    let patched = json!({"personaId": ID, "tenantId": ID, "name": "foreman", "harness": "Codex",
+                         "secretSetId": ID, "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm",
+                         "connectorIds": [], "files": [], "tumpelMcp": false, "createdAt": 1, "updatedAt": 1});
+    http(
+        &["persona", "patch", ID, "--name", "foreman"],
+        &[(
+            &format!(r#"PATCH /v1/personas/{ID} HTTP/1.1 {{"name":"foreman"}}"#),
+            &patched,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    http(
+        &["persona", "patch", ID, "--max-idle-seconds", "0"],
+        &[(
+            &format!(r#"PATCH /v1/personas/{ID} HTTP/1.1 {{"maxIdleSeconds":0}}"#),
+            &patched,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn config_init_writes_max_idle_seconds_only_above_zero() {
+    let personas = json!([
+        {"personaId": ID, "tenantId": ID, "name": "absent", "harness": "Codex", "secretSetId": ID,
+         "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm", "connectorIds": [], "files": [],
+         "tumpelMcp": false, "createdAt": 1, "updatedAt": 1},
+        {"personaId": ID, "tenantId": ID, "name": "zero", "harness": "Codex", "secretSetId": ID,
+         "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm", "connectorIds": [], "files": [],
+         "tumpelMcp": false, "maxIdleSeconds": 0, "createdAt": 1, "updatedAt": 1},
+        {"personaId": ID, "tenantId": ID, "name": "limited", "harness": "Codex", "secretSetId": ID,
+         "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm", "connectorIds": [], "files": [],
+         "tumpelMcp": false, "maxIdleSeconds": 600, "createdAt": 1, "updatedAt": 1},
+        {"personaId": ID, "tenantId": ID, "name": "negative", "harness": "Codex", "secretSetId": ID,
+         "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm", "connectorIds": [], "files": [],
+         "tumpelMcp": false, "maxIdleSeconds": i32::MIN, "createdAt": 1, "updatedAt": 1}
+    ]);
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}]);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("tumpel.json");
+    http(
+        &["config", "init", file.to_str().unwrap()],
+        &[
+            ("GET /v1/personas HTTP/1.1", &personas),
+            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
+            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
+            ("GET /v1/hosts HTTP/1.1", &json!([])),
+            ("GET /v1/connectors HTTP/1.1", &json!([])),
+            ("GET /v1/triggers HTTP/1.1", &json!([])),
+        ],
+        0,
+        false,
+        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+    )
+    .await;
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let limits: Vec<Option<&Value>> = written["personas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|persona| persona.get("maxIdleSeconds"))
+        .collect();
+    assert_eq!(limits, [None, None, Some(&json!(600)), None]);
+}

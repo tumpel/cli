@@ -105,6 +105,7 @@ async fn persona_create(
         box_retention: retention(fields.box_retention.as_deref())?,
         box_memory_mib: fields.box_memory_mib,
         box_disk_mib: fields.box_disk_mib,
+        max_idle_seconds: fields.max_idle_seconds,
         connector_ids: connector_ids(&fields.connector)?,
         files: persona_files(client, &fields.persona_file, "tumpel persona create").await?,
         harness: harness(&fields.harness)?,
@@ -130,6 +131,7 @@ async fn persona_update(
         connector,
         box_memory_mib,
         box_disk_mib,
+        max_idle_seconds,
         box_retention,
         tumpel_mcp,
     } = fields;
@@ -171,6 +173,7 @@ async fn persona_update(
         ),
         box_memory_mib: box_memory_mib.or(current.box_memory_mib),
         box_disk_mib: box_disk_mib.or(current.box_disk_mib),
+        max_idle_seconds,
         connector_ids,
         files,
         name: name.map_or(Ok(current.name), |name| parsed("--name", &name))?,
@@ -185,6 +188,7 @@ fn persona_patch(fields: PersonaPatchFields) -> Result<PersonaPatch> {
     Ok(PersonaPatch {
         box_disk_mib: fields.box_disk_mib,
         box_memory_mib: fields.box_memory_mib,
+        max_idle_seconds: fields.max_idle_seconds,
         box_retention: retention(fields.box_retention.as_deref())?,
         connector_ids: connector_ids(&fields.connector)?,
         name: fields.name.map(|name| parsed("--name", &name)).transpose()?,
