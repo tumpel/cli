@@ -78,26 +78,28 @@ async fn run_arbiter(client: &Client, endpoint: &str, command: ArbiterCommand) -
         ArbiterCommand::Update {
             arbiter_id,
             file,
-            name,
-            provider,
-            model,
-            secret_set_id,
+            fields,
         } => {
             let arbiter = id("arbiterId", &arbiter_id)?;
-            let url = format!("{url}/{arbiter_id}");
-            let body = if let Some(file) = file {
-                read_json(&file, "ArbiterUpdate")?
-            } else {
-                let current = answered(client.arbiters_get(&arbiter).await, || url.clone())?;
+            let body = if let Some(fields) = fields {
+                let ArbiterCreate {
+                    model,
+                    name,
+                    provider,
+                    secret_set_id,
+                } = arbiter_create(&fields)?;
                 ArbiterUpdate {
-                    model: model.map_or(Ok(current.model), |value| parsed("--model", &value))?,
-                    name: name.map_or(Ok(current.name), |value| parsed("--name", &value))?,
-                    provider: provider.map_or(Ok(current.provider), |value| parsed("--provider", &value))?,
-                    secret_set_id: secret_set_id
-                        .map_or(Ok(current.secret_set_id), |value| id("--secret-set-id", &value))?,
+                    model,
+                    name,
+                    provider,
+                    secret_set_id,
                 }
+            } else {
+                read_json(&file.unwrap_or_default(), "ArbiterUpdate")?
             };
-            print_json(&shown(client.arbiters_update(&arbiter, &body).await, || url)?)
+            print_json(&shown(client.arbiters_update(&arbiter, &body).await, || {
+                format!("{url}/{arbiter_id}")
+            })?)
         }
         ArbiterCommand::Delete { arbiter_id } => {
             let arbiter = id("arbiterId", &arbiter_id)?;
@@ -185,7 +187,7 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
 mod tests {
     use super::{run_arbiter, run_ruling};
     use crate::test_support::serve;
-    use crate::{ArbiterCommand, RulingCommand};
+    use crate::{ArbiterCommand, ArbiterFields, RulingCommand};
     use tumpel_api::Client;
 
     const ARBITER_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -235,11 +237,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_keeps_the_fields_its_flags_leave_out() {
+    async fn update_replaces_the_arbiter_without_reading_it_first() {
         let arbiter = format!(
-            r#"{{"arbiterId":"{ARBITER_ID}","tenantId":"{ARBITER_ID}","name":"judge","provider":"OpenRouter","model":"typesafe/jev-1.13","secretSetId":"{RULING_ID}","createdAt":1,"updatedAt":1}}"#
+            r#"{{"arbiterId":"{ARBITER_ID}","tenantId":"{ARBITER_ID}","name":"judge","provider":"OpenRouter","model":"typesafe/jev-1.14","secretSetId":"{RULING_ID}","createdAt":1,"updatedAt":2}}"#
         );
-        let (url, task) = serve(vec![ok(&arbiter), ok(&arbiter)]).await;
+        let (url, task) = serve(vec![ok(&arbiter)]).await;
 
         run_arbiter(
             &Client::new(&url).unwrap(),
@@ -247,10 +249,12 @@ mod tests {
             ArbiterCommand::Update {
                 arbiter_id: ARBITER_ID.to_string(),
                 file: None,
-                name: None,
-                provider: None,
-                model: Some("typesafe/jev-1.14".to_string()),
-                secret_set_id: None,
+                fields: Some(ArbiterFields {
+                    name: "judge".to_string(),
+                    provider: "OpenRouter".to_string(),
+                    model: "typesafe/jev-1.14".to_string(),
+                    secret_set_id: RULING_ID.to_string(),
+                }),
             },
         )
         .await
@@ -258,12 +262,9 @@ mod tests {
 
         assert_eq!(
             task.await.unwrap(),
-            vec![
-                format!("GET /v1/arbiters/{ARBITER_ID} HTTP/1.1"),
-                format!(
-                    r#"PUT /v1/arbiters/{ARBITER_ID} HTTP/1.1 {{"model":"typesafe/jev-1.14","name":"judge","provider":"OpenRouter","secretSetId":"{RULING_ID}"}}"#
-                ),
-            ]
+            vec![format!(
+                r#"PUT /v1/arbiters/{ARBITER_ID} HTTP/1.1 {{"model":"typesafe/jev-1.14","name":"judge","provider":"OpenRouter","secretSetId":"{RULING_ID}"}}"#
+            )]
         );
     }
 

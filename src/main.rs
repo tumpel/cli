@@ -462,26 +462,16 @@ enum ArbiterCommand {
         /// The `arbiterId` that tumpel arbiter list prints.
         arbiter_id: String,
     },
-    /// Replace an arbiter with an `ArbiterUpdate` JSON file, or change the fields its flags name; every other field stays.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "provider", "model", "secret_set_id"])))]
+    /// Replace an arbiter with an `ArbiterUpdate` JSON file, or with --name, --provider, --model and --secret-set-id; every field is required.
+    #[command(group(ArgGroup::new("source").required(true).args(["file", "name"])))]
     Update {
         /// The `arbiterId` that tumpel arbiter list prints.
         arbiter_id: String,
         /// The `ArbiterUpdate` JSON file.
-        #[arg(long, conflicts_with_all = ["name", "provider", "model", "secret_set_id"])]
+        #[arg(long, conflicts_with = "ArbiterFields")]
         file: Option<PathBuf>,
-        /// The new arbiter name.
-        #[arg(long)]
-        name: Option<String>,
-        /// The provider the control plane calls: `TypeSafe` or `OpenRouter`.
-        #[arg(long)]
-        provider: Option<String>,
-        /// The model as the provider names it.
-        #[arg(long)]
-        model: Option<String>,
-        /// The `secretSetId` whose API key for the provider authenticates the call.
-        #[arg(long)]
-        secret_set_id: Option<String>,
+        #[command(flatten)]
+        fields: Option<ArbiterFields>,
     },
     /// Delete an arbiter and its rulings.
     Delete {
