@@ -94,6 +94,14 @@ tumpel subscription create --session-id "wise owl" --prompt "Review each pull re
   --expires-at 2026-12-31T00:00:00Z
 ```
 
+Name a crew a foreman hands work to. Each `--member` is a persona, a model and the line that says what work it is for. Left out, `--arbiter-id` lets the foreman pick the member itself:
+
+```sh
+tumpel crew create --name web --foreman-persona-id <personaId> \
+  --member "<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast" \
+  --member "<personaId>,claude-opus-5-5,Hard bugs and refactors"
+```
+
 ## Arbiters
 
 An arbiter is a decision model that answers one question about a state by picking one of your choices. It runs no session and no box. Its API key is an ApiKey member of a secret set. A key that `tumpel openrouter authorize` stores works as it is, with the OpenRouter provider. To paste a TypeSafe key instead, pipe it on stdin:
