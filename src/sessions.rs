@@ -54,7 +54,8 @@ pub(crate) async fn resolve_session(client: &Client, endpoint: &str, flag: &str,
 
 fn print_sessions(json: &serde_json::Value) -> Result<()> {
     print_json(json)?;
-    let sessions = match json {
+    let response = json.get("session").unwrap_or(json);
+    let sessions = match response {
         serde_json::Value::Array(rows) => rows.as_slice(),
         session => std::slice::from_ref(session),
     };
