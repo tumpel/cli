@@ -144,7 +144,10 @@ async fn vibe_start_sends_the_request_of_session_start_for_a_vibe_persona() {
         .concat()
     );
     assert_eq!(vibe_start.status.code(), Some(0));
-    assert_eq!(String::from_utf8(session_start.stderr.clone()).unwrap(), "");
+    assert_eq!(
+        String::from_utf8(session_start.stderr.clone()).unwrap(),
+        format!("wise owl ({SESSION})\n")
+    );
     assert_eq!(vibe_start.stderr, session_start.stderr);
     assert_eq!(
         serde_json::from_slice::<Value>(&vibe_start.stdout).unwrap(),
