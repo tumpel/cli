@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
     HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
-    InlinePersonaFile, InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite,
-    PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch,
-    RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText,
-    SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource,
-    SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
+    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
+    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
+    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
+    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
+    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
+    SupervisorUpdatePhase,
 };
 use tumpel_api::{Client, ClientInfo};
 
@@ -482,22 +483,76 @@ pub async fn harnesses(command: HarnessCommand) -> Result<()> {
     }
 }
 
+fn format_persona_files(persona: &mut serde_json::Value) {
+    let Some(files) = persona.get_mut("files").and_then(serde_json::Value::as_array_mut) else {
+        return;
+    };
+    for file in files {
+        let Ok(parsed) = serde_json::from_value::<PersonaFile>(file.clone()) else {
+            continue;
+        };
+        let Some(object) = file.as_object_mut() else {
+            continue;
+        };
+        let (path, content, digest) = match parsed {
+            PersonaFile::InlinePersonaFileRead(inline) if inline.source == InlinePersonaFileReadSource::Inline => (
+                inline.path.as_str().to_owned(),
+                inline.content.as_str().to_owned(),
+                inline.digest.as_str().to_owned(),
+            ),
+            PersonaFile::Unrecognised(raw)
+                if raw.get("source").and_then(serde_json::Value::as_str) == Some("Inline") =>
+            {
+                let (Some(path), Some(content), Some(digest)) = (
+                    raw.get("path").and_then(serde_json::Value::as_str),
+                    raw.get("content").and_then(serde_json::Value::as_str),
+                    raw.get("digest").and_then(serde_json::Value::as_str),
+                ) else {
+                    continue;
+                };
+                (path.to_owned(), content.to_owned(), digest.to_owned())
+            }
+            _ => continue,
+        };
+        let media_type = object
+            .get("mediaType")
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| crate::bundle::media_type_for_path(&path).to_owned(), str::to_owned);
+        if let Some(formatted) = crate::bundle::display_inline_content(&content, &media_type, &digest) {
+            object.insert("content".to_string(), serde_json::Value::String(formatted));
+        }
+    }
+}
+
+fn print_persona_json(value: &mut serde_json::Value) -> Result<()> {
+    match value {
+        serde_json::Value::Array(personas) => {
+            for persona in personas {
+                format_persona_files(persona);
+            }
+        }
+        serde_json::Value::Object(_) => format_persona_files(value),
+        _ => {}
+    }
+    print_json(value)
+}
+
 pub async fn personas(command: PersonaCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
         PersonaCommand::Create { file, fields } => {
             let body = persona_create(&client, file, fields).await?;
-            print_json(&shown(client.personas_create(&body).await, || {
+            print_persona_json(&mut shown(client.personas_create(&body).await, || {
                 format!("{endpoint}/v1/personas")
             })?)
         }
-        PersonaCommand::List => print_json(&shown(client.personas_list().await, || {
+        PersonaCommand::List => print_persona_json(&mut shown(client.personas_list().await, || {
             format!("{endpoint}/v1/personas")
         })?),
         PersonaCommand::Get { persona_id } => {
             let id = entity_id(&persona_id, "persona")?;
-            print_json(&shown(client.personas_get(&id).await, || {
+            print_persona_json(&mut shown(client.personas_get(&id).await, || {
                 format!("{endpoint}/v1/personas/{persona_id}")
             })?)
         }
@@ -514,11 +569,11 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
                 Some(file) => read_json(&file, "PersonaUpdate")?,
                 None => persona_update(&client, &url, &id, fields, persona_file, no_connectors).await?,
             };
-            print_json(&shown(client.personas_update(&id, &body).await, || url)?)
+            print_persona_json(&mut shown(client.personas_update(&id, &body).await, || url)?)
         }
         PersonaCommand::Patch { persona_id, fields } => {
             let id = entity_id(&persona_id, "persona")?;
-            print_json(&shown(
+            print_persona_json(&mut shown(
                 client.personas_patch(&id, &persona_patch(fields)?).await,
                 || format!("{endpoint}/v1/personas/{persona_id}"),
             )?)
@@ -526,7 +581,7 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
         PersonaCommand::PatchFile { persona_id, change } => {
             let id = entity_id(&persona_id, "persona")?;
             let body = persona_file_patch(&client, change).await?;
-            print_json(&shown(client.personas_patch_file(&id, &body).await, || {
+            print_persona_json(&mut shown(client.personas_patch_file(&id, &body).await, || {
                 format!("{endpoint}/v1/personas/{persona_id}/file-patches")
             })?)
         }

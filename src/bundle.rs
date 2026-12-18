@@ -25,6 +25,65 @@ impl LocalFile {
     }
 }
 
+pub fn media_type_for_path(path: &str) -> &'static str {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("md" | "markdown") => "text/markdown",
+        Some("json") => "application/json",
+        Some("toml") => "application/toml",
+        Some("yaml" | "yml") => "application/yaml",
+        Some("xml") => "application/xml",
+        Some("txt" | "cfg" | "conf" | "ini" | "env" | "sh") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("html" | "htm") => "text/html",
+        Some("css") => "text/css",
+        Some("js" | "mjs" | "cjs") => "text/javascript",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_text_media_type(media_type: &str) -> bool {
+    let essence = media_type.split(';').next().unwrap_or(media_type).trim();
+    essence
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("text/"))
+        || essence.eq_ignore_ascii_case("application/json")
+        || essence.eq_ignore_ascii_case("application/toml")
+        || essence.eq_ignore_ascii_case("application/yaml")
+        || essence.eq_ignore_ascii_case("application/x-yaml")
+        || essence.eq_ignore_ascii_case("application/xml")
+        || essence.eq_ignore_ascii_case("application/javascript")
+        || essence.eq_ignore_ascii_case("application/ecmascript")
+        || essence
+            .rsplit_once('+')
+            .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("json") || suffix.eq_ignore_ascii_case("xml"))
+}
+
+pub fn display_inline_content(content: &str, media_type: &str, digest: &str) -> Option<String> {
+    if !is_text_media_type(media_type) || sha256(content.as_bytes()) == digest {
+        return None;
+    }
+    let Ok(bytes) = STANDARD.decode(content) else {
+        return None;
+    };
+    if sha256(&bytes) != digest {
+        return None;
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return None;
+    };
+    Some(text)
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     hash(&SHA256, bytes)
         .as_ref()
