@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
     HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
-    InlinePersonaFile, InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch, PersonaFileWrite,
-    PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch,
-    RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch, SecretSetUpdate, SecretText,
-    SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile, StoredPersonaFileSource,
-    SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep, SupervisorUpdatePhase,
+    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
+    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
+    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
+    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
+    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
+    SupervisorUpdatePhase,
 };
 use tumpel_api::{Client, ClientInfo};
 
@@ -487,35 +488,38 @@ fn format_persona_files(persona: &mut serde_json::Value) {
         return;
     };
     for file in files {
+        let Ok(parsed) = serde_json::from_value::<PersonaFile>(file.clone()) else {
+            continue;
+        };
         let Some(object) = file.as_object_mut() else {
             continue;
         };
-        let Some(path) = object
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-        else {
-            continue;
+        let (path, content, digest) = match parsed {
+            PersonaFile::InlinePersonaFileRead(inline) if inline.source == InlinePersonaFileReadSource::Inline => (
+                inline.path.as_str().to_owned(),
+                inline.content.as_str().to_owned(),
+                inline.digest.as_str().to_owned(),
+            ),
+            PersonaFile::Unrecognised(raw)
+                if raw.get("source").and_then(serde_json::Value::as_str) == Some("Inline") =>
+            {
+                let (Some(path), Some(content), Some(digest)) = (
+                    raw.get("path").and_then(serde_json::Value::as_str),
+                    raw.get("content").and_then(serde_json::Value::as_str),
+                    raw.get("digest").and_then(serde_json::Value::as_str),
+                ) else {
+                    continue;
+                };
+                (path.to_owned(), content.to_owned(), digest.to_owned())
+            }
+            _ => continue,
         };
-        let existing_media_type = object
+        let media_type = object
             .get("mediaType")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        let media_type = existing_media_type.unwrap_or_else(|| {
-            let derived = crate::bundle::media_type_for_path(&path).to_owned();
-            object.insert("mediaType".to_string(), serde_json::Value::String(derived.clone()));
-            derived
-        });
-        if object.get("source").and_then(serde_json::Value::as_str) != Some("Inline") {
-            continue;
-        }
-        let (Some(content), Some(digest)) = (
-            object.get("content").and_then(serde_json::Value::as_str),
-            object.get("digest").and_then(serde_json::Value::as_str),
-        ) else {
-            continue;
-        };
-        if let Some(formatted) = crate::bundle::display_inline_content(content, &media_type, digest) {
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::bundle::media_type_for_path(&path).to_owned());
+        if let Some(formatted) = crate::bundle::display_inline_content(&content, &media_type, &digest) {
             object.insert("content".to_string(), serde_json::Value::String(formatted));
         }
     }

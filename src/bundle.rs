@@ -15,7 +15,6 @@ use tumpel_api::{Client, ClientInfo};
 
 pub struct LocalFile {
     pub from: LocalFilePath,
-    pub media_type: &'static str,
     pub digest: String,
     pub bytes: Vec<u8>,
 }
@@ -95,7 +94,7 @@ pub fn sha256(bytes: &[u8]) -> String {
         })
 }
 
-fn read_file(base: &Path, from: &LocalFilePath, media_type: &'static str) -> Result<LocalFile> {
+fn read_file(base: &Path, from: &LocalFilePath) -> Result<LocalFile> {
     let local: PathBuf = base.join(from.as_str());
     let size = std::fs::metadata(&local)
         .with_context(|| format!("reading {}, a persona file the config names", local.display()))?
@@ -110,7 +109,6 @@ fn read_file(base: &Path, from: &LocalFilePath, media_type: &'static str) -> Res
     let bytes = std::fs::read(&local).with_context(|| format!("reading {}", local.display()))?;
     Ok(LocalFile {
         from: from.clone(),
-        media_type,
         digest: sha256(&bytes),
         bytes,
     })
@@ -118,7 +116,7 @@ fn read_file(base: &Path, from: &LocalFilePath, media_type: &'static str) -> Res
 
 pub fn read(config_file: &Path, config: &TenantConfig) -> Result<Vec<LocalFile>> {
     let base = config_file.parent().unwrap_or_else(|| Path::new("."));
-    let froms: BTreeMap<&str, (&LocalFilePath, &'static str)> = config
+    let froms: BTreeMap<&str, &LocalFilePath> = config
         .personas
         .iter()
         .flat_map(|persona| match persona {
@@ -126,12 +124,9 @@ pub fn read(config_file: &Path, config: &TenantConfig) -> Result<Vec<LocalFile>>
             ConfigPersona::Names(persona) => persona.files.as_slice(),
             ConfigPersona::Unrecognised(_) => &[],
         })
-        .map(|file| (file.from.as_str(), (&file.from, media_type_for_path(&file.path))))
+        .map(|file| (file.from.as_str(), &file.from))
         .collect();
-    froms
-        .values()
-        .map(|&(from, media_type)| read_file(base, from, media_type))
-        .collect()
+    froms.values().map(|from| read_file(base, from)).collect()
 }
 
 pub fn digest(file: &LocalFile) -> Result<ConfigFileDigest> {
@@ -187,22 +182,14 @@ enum Placement {
     Stored(Sha256Digest, PersonaFileSize),
 }
 
-fn encode_inline(bytes: &[u8], media_type: &str, what: &str) -> Result<PersonaFileContent> {
-    let encoded = if is_text_media_type(media_type) {
-        std::str::from_utf8(bytes)
-            .map(str::to_owned)
-            .with_context(|| format!("{what} has media type {media_type} and is not valid UTF-8; save it as UTF-8"))?
-    } else {
-        STANDARD.encode(bytes)
-    };
-    encoded
-        .try_into()
-        .map_err(|error| anyhow!("{what} does not fit inline: {error}"))
-}
-
-async fn place(client: &Client, bytes: &[u8], media_type: &str, what: &str, rerun: &str) -> Result<Placement> {
+async fn place(client: &Client, bytes: &[u8], what: &str, rerun: &str) -> Result<Placement> {
     if i64::try_from(bytes.len()).unwrap_or(i64::MAX) <= PersonaFileLimit::INLINE_FILE_BYTES {
-        return Ok(Placement::Inline(encode_inline(bytes, media_type, what)?));
+        return Ok(Placement::Inline(
+            STANDARD
+                .encode(bytes)
+                .try_into()
+                .map_err(|error| anyhow!("{what} does not fit inline: {error}"))?,
+        ));
     }
     let (digest, size_bytes) = upload(client, bytes, rerun).await?;
     Ok(Placement::Stored(digest, size_bytes))
@@ -213,7 +200,7 @@ pub async fn write(client: &Client, file: &LocalFile, held: bool) -> Result<Conf
         return stored(file);
     }
     Ok(
-        match place(client, &file.bytes, file.media_type, &file.from, "tumpel config apply").await? {
+        match place(client, &file.bytes, &file.from, "tumpel config apply").await? {
             Placement::Inline(content) => InlineConfigFile {
                 content,
                 from: file.from.clone(),
@@ -239,9 +226,8 @@ pub async fn persona_file(
 ) -> Result<PersonaFileWrite> {
     let bytes =
         std::fs::read(local).with_context(|| format!("reading {}, the persona file for {}", local.display(), *path))?;
-    let media_type = media_type_for_path(&path);
     Ok(
-        match place(client, &bytes, media_type, &local.display().to_string(), rerun).await? {
+        match place(client, &bytes, &local.display().to_string(), rerun).await? {
             Placement::Inline(content) => InlinePersonaFile {
                 content,
                 path,
