@@ -528,7 +528,8 @@ fn print_persona_json(value: &mut serde_json::Value) -> Result<()> {
                 format_persona_files(persona);
             }
         }
-        persona => format_persona_files(persona),
+        serde_json::Value::Object(_) => format_persona_files(value),
+        _ => {}
     }
     print_json(value)
 }
