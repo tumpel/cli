@@ -517,8 +517,7 @@ fn format_persona_files(persona: &mut serde_json::Value) {
         let media_type = object
             .get("mediaType")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| crate::bundle::media_type_for_path(&path).to_owned());
+            .map_or_else(|| crate::bundle::media_type_for_path(&path).to_owned(), str::to_owned);
         if let Some(formatted) = crate::bundle::display_inline_content(&content, &media_type, &digest) {
             object.insert("content".to_string(), serde_json::Value::String(formatted));
         }
