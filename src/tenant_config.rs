@@ -29,7 +29,7 @@ fn held_digest(file: PersonaFile, endpoint: &str) -> Result<Sha256Digest> {
     })
 }
 
-fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&'a str, &'a DisplayName)> {
+pub(crate) fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&'a str, &'a DisplayName)> {
     Ok(match connector {
         Connector::StaticConnector(connector) => (connector.connector_id.as_str(), &connector.name),
         Connector::OAuthConnector(connector) => (connector.connector_id.as_str(), &connector.name),
@@ -145,6 +145,10 @@ pub async fn hosts(client: &Client) -> Result<Vec<Host>> {
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn host(client: &Client, id: &EntityId) -> Result<Host> {
+    crate::answered(client.hosts_get(id).await, || client.baseurl().to_string())
 }
 
 pub async fn connectors(client: &Client) -> Result<Vec<Connector>> {
@@ -583,7 +587,7 @@ fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) 
         .collect()
 }
 
-fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
+pub(crate) fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
     hosts
         .iter()
         .filter_map(|host| {
@@ -603,7 +607,15 @@ fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
         .collect()
 }
 
-fn starter_secret_sets(secret_sets: &[SecretSet], endpoint: &str) -> Result<Vec<ConfigSecretSet>> {
+pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
+    projected(live, endpoint, true)
+}
+
+pub(crate) fn projected_secret_sets(
+    secret_sets: &[SecretSet],
+    endpoint: &str,
+    for_apply: bool,
+) -> Result<Vec<ConfigSecretSet>> {
     secret_sets
         .iter()
         .map(|secret_set| {
@@ -612,6 +624,9 @@ fn starter_secret_sets(secret_sets: &[SecretSet], endpoint: &str) -> Result<Vec<
                 secrets: secret_set
                     .keys
                     .iter()
+                    .filter(|key| {
+                        for_apply || !matches!(key, SecretKey::CredentialFileKey(_) | SecretKey::Unrecognised(_))
+                    })
                     .map(|key| starter_member(secret_set, key, endpoint))
                     .collect::<Result<_>>()?,
             })
@@ -619,94 +634,115 @@ fn starter_secret_sets(secret_sets: &[SecretSet], endpoint: &str) -> Result<Vec<
         .collect()
 }
 
-pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
-    let secret_sets = starter_secret_sets(&live.secret_sets, endpoint)?;
-    let connector_names: HashMap<&str, &DisplayName> = live
-        .connectors
+pub(crate) fn projected_personas(
+    personas: &[Persona],
+    sets: &[SecretSet],
+    connectors: &[Connector],
+    endpoint: &str,
+    for_apply: bool,
+    field: Option<&str>,
+) -> Result<Vec<ConfigPersona>> {
+    let connector_names: HashMap<&str, &DisplayName> = connectors
         .iter()
+        .filter(|connector| for_apply || !matches!(connector, Connector::Unrecognised(_)))
         .map(|connector| connector_identity(connector, endpoint))
         .collect::<Result<_>>()?;
-    let set_names: HashMap<&str, &SecretSet> = live
-        .secret_sets
+    let set_names: HashMap<&str, &SecretSet> = sets.iter().map(|set| (set.secret_set_id.as_str(), set)).collect();
+    personas
         .iter()
-        .map(|set| (set.secret_set_id.as_str(), set))
-        .collect();
-    Ok(TenantConfig {
-        schema: None,
-        arbiters: Vec::new(),
-        crews: Vec::new(),
-        triggers: starter_triggers(&live.personas, &live.triggers, endpoint)?,
-        personas: live
-            .personas
-            .iter()
-            .map(|persona| {
-                let secret_set_names = persona
-                    .secret_set_ids
-                    .iter()
-                    .map(|id| {
-                        set_names.get(id.as_str()).map(|set| set.name.clone()).ok_or_else(|| {
+        .map(|persona| {
+            let secret_set_names = persona
+                .secret_set_ids
+                .iter()
+                .filter(|_| matches!(field, None | Some("secretSetNames")))
+                .map(|id| {
+                    set_names.get(id.as_str()).map(|set| set.name.clone()).ok_or_else(|| {
+                        anyhow!(
+                            "persona {} names secret set {}, which tumpel secret-set list does not show",
+                            *persona.name,
+                            **id
+                        )
+                    })
+                })
+                .collect::<Result<_>>()?;
+            let connector_names = persona
+                .connector_ids
+                .iter()
+                .filter(|_| matches!(field, None | Some("connectorNames")))
+                .map(|id| {
+                    connector_names
+                        .get(id.as_str())
+                        .map(|name| (*name).clone())
+                        .ok_or_else(|| {
                             anyhow!(
-                                "persona {} names secret set {}, which tumpel secret-set list does not show",
+                                "persona {} lists connector {}, which tumpel connector list does not show",
                                 *persona.name,
                                 **id
                             )
                         })
-                    })
-                    .collect::<Result<_>>()?;
-                let connector_names = persona
-                    .connector_ids
+                })
+                .collect::<Result<_>>()?;
+            Ok(ConfigPersona::Names(ConfigPersonaWithSecretSetNames {
+                box_retention: Some(persona.box_retention.clone()),
+                box_memory_mib: persona.box_memory_mib,
+                box_disk_mib: persona.box_disk_mib,
+                max_idle_seconds: NonZeroU32::new(persona.max_idle_seconds.unwrap_or(0).max(0).unsigned_abs()),
+                connector_names,
+                files: persona
+                    .files
                     .iter()
-                    .map(|id| {
-                        connector_names
-                            .get(id.as_str())
-                            .map(|name| (*name).clone())
-                            .ok_or_else(|| {
-                                anyhow!(
-                                    "persona {} lists connector {}, which tumpel connector list does not show",
-                                    *persona.name,
-                                    **id
-                                )
-                            })
-                    })
-                    .collect::<Result<_>>()?;
-                Ok(ConfigPersona::Names(ConfigPersonaWithSecretSetNames {
-                    box_retention: Some(persona.box_retention.clone()),
-                    box_memory_mib: persona.box_memory_mib,
-                    box_disk_mib: persona.box_disk_mib,
-                    max_idle_seconds: NonZeroU32::new(persona.max_idle_seconds.unwrap_or(0).max(0).unsigned_abs()),
-                    connector_names,
-                    files: persona
-                        .files
-                        .iter()
-                        .map(|file| {
-                            let path = held_path(file.clone(), endpoint)?;
-                            let from = starter_path(&persona.name, &path);
-                            Ok(ConfigPersonaFile {
-                                from: from
-                                    .clone()
-                                    .try_into()
-                                    .map_err(|error| anyhow!("{from} is not a usable local path: {error}"))?,
-                                path,
-                            })
+                    .filter(|_| matches!(field, None | Some("files")))
+                    .map(|file| {
+                        let path = held_path(file.clone(), endpoint)?;
+                        let from = starter_path(&persona.name, &path);
+                        Ok(ConfigPersonaFile {
+                            from: from
+                                .clone()
+                                .try_into()
+                                .map_err(|error| anyhow!("{from} is not a usable local path: {error}"))?,
+                            path,
                         })
-                        .collect::<Result<_>>()?,
-                    harness: persona.harness.clone(),
-                    name: persona.name.clone(),
-                    secret_set_names,
-                    tumpel_mcp: Some(persona.tumpel_mcp),
-                }))
-            })
-            .collect::<Result<_>>()?,
-        secret_sets,
-        harness_pins: live
-            .pins
-            .iter()
-            .filter(|pin| pin.pinned)
-            .map(|pin| HarnessPinCreate {
-                harness: pin.harness.clone(),
-                harness_version: pin.harness_version.clone(),
-            })
-            .collect(),
+                    })
+                    .collect::<Result<_>>()?,
+                harness: persona.harness.clone(),
+                name: persona.name.clone(),
+                secret_set_names,
+                tumpel_mcp: Some(persona.tumpel_mcp),
+            }))
+        })
+        .collect()
+}
+
+pub(crate) fn projected_pins(pins: &[EffectiveHarnessVersion]) -> Vec<HarnessPinCreate> {
+    pins.iter()
+        .filter(|pin| pin.pinned)
+        .map(|pin| HarnessPinCreate {
+            harness: pin.harness.clone(),
+            harness_version: pin.harness_version.clone(),
+        })
+        .collect()
+}
+
+pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
+    Ok(TenantConfig {
+        schema: None,
+        arbiters: Vec::new(),
+        crews: Vec::new(),
+        triggers: if for_apply {
+            starter_triggers(&live.personas, &live.triggers, endpoint)?
+        } else {
+            Vec::new()
+        },
+        personas: projected_personas(
+            &live.personas,
+            &live.secret_sets,
+            &live.connectors,
+            endpoint,
+            for_apply,
+            None,
+        )?,
+        secret_sets: projected_secret_sets(&live.secret_sets, endpoint, for_apply)?,
+        harness_pins: projected_pins(&live.pins),
         hosts: starter_hosts(&live.hosts, endpoint)?,
     })
 }
