@@ -30,16 +30,25 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
                 .as_deref()
                 .map(|value| parsed("--repository", value))
                 .transpose()?;
-            print_json(&shown(client.prebuilds_list(repository_url.as_ref()).await, || {
-                repository.as_ref().map_or_else(
-                    || format!("{endpoint}/v1/prebuilds"),
-                    |value| format!("{endpoint}/v1/prebuilds?repository={value}"),
-                )
-            })?)
+            print_json(
+                &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds"), async |after| {
+                    client
+                        .prebuilds_list(after, None, None, None, repository_url.as_ref(), None)
+                        .await
+                })
+                .await?,
+            )
         }
-        PrebuildCommand::ListLatest => print_json(&shown(client.prebuilds_list_latest().await, || {
-            format!("{endpoint}/v1/prebuilds/latest")
-        })?),
+        PrebuildCommand::ListLatest => {
+            let mut rows = crate::list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
+                client.prebuilds_list_latest(after, None, None, None, None).await
+            })
+            .await?;
+            if let Some(items) = rows.as_array_mut() {
+                items.sort_by(|left, right| left["repository"].as_str().cmp(&right["repository"].as_str()));
+            }
+            print_json(&rows)
+        }
         PrebuildCommand::Get { prebuild_id } => {
             let prebuild = id("prebuildId", &prebuild_id)?;
             print_json(&shown(client.prebuilds_get(&prebuild).await, || {
@@ -89,9 +98,12 @@ pub async fn prebuild_template(command: PrebuildTemplateCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
-        PrebuildTemplateCommand::List => print_json(&shown(client.prebuild_templates_list().await, || {
-            format!("{endpoint}/v1/prebuild-templates")
-        })?),
+        PrebuildTemplateCommand::List => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/prebuild-templates"), async |after| {
+                client.prebuild_templates_list(after, None, None, None).await
+            })
+            .await?,
+        ),
         PrebuildTemplateCommand::Get { template, version } => {
             let template_id: PrebuildTemplateId = parsed("--template", &template)?;
             let version_number: PrebuildTemplateVersionNumber = parsed("--version", &version)?;

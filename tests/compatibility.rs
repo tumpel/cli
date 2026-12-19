@@ -1199,7 +1199,8 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
         &["config", "init", file.to_str().unwrap()],
         &[
             ("GET /v1/personas HTTP/1.1", &personas),
-            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
+            ("GET /v1/secret-sets HTTP/1.1", &json!({"items": [], "nextCursor": "set-page"})),
+            ("GET /v1/secret-sets?after=set-page HTTP/1.1", &json!({"items": secret_sets, "nextCursor": null})),
             ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
             ("GET /v1/hosts HTTP/1.1", &json!([])),
             ("GET /v1/connectors HTTP/1.1", &json!([])),
@@ -1218,4 +1219,73 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
         .map(|persona| persona.get("maxIdleSeconds"))
         .collect();
     assert_eq!(limits, [None, None, Some(&json!(600)), None]);
+}
+
+#[tokio::test]
+async fn secret_set_list_reads_legacy_arrays_and_continues_after_an_unknown_member() {
+    let first = json!({
+        "secretSetId": ID, "tenantId": ID, "name": "first", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let second = json!({
+        "secretSetId": OTHER_ID, "tenantId": ID, "name": "second",
+        "keys": [{ "kind": "FutureMember", "name": "KEY", "updatedAt": 1 }],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let third = json!({
+        "secretSetId": THIRD_ID, "tenantId": ID, "name": "third", "keys": [],
+        "createdAt": 1, "updatedAt": 1
+    });
+    let args = ["secret-set", "list"];
+    let legacy = json!([first]);
+    let output = http(&args, &[("GET /v1/secret-sets HTTP/1.1", &legacy)], 0, false, "").await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), legacy);
+
+    let output = http(
+        &args,
+        &[
+            (
+                "GET /v1/secret-sets HTTP/1.1",
+                &json!({ "items": [first], "nextCursor": "page-2" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-2 HTTP/1.1",
+                &json!({ "items": [second], "nextCursor": "page-3" }),
+            ),
+            (
+                "GET /v1/secret-sets?after=page-3 HTTP/1.1",
+                &json!({ "items": [third], "nextCursor": null }),
+            ),
+        ],
+        0,
+        true,
+        "",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap(),
+        json!([first, second, third])
+    );
+}
+
+#[tokio::test]
+async fn prebuild_list_keeps_the_repository_filter_when_following_a_cursor() {
+    let output = http(
+        &["prebuild", "list", "--repository", "https://github.com/example/project"],
+        &[
+            (
+                "GET /v1/prebuilds?repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
+                &json!({"items": [], "nextCursor": "next:page"}),
+            ),
+            (
+                "GET /v1/prebuilds?after=next%3Apage&repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
+                &json!({"items": [], "nextCursor": null}),
+            ),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
 }

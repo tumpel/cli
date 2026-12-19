@@ -68,7 +68,12 @@ async fn run_arbiter(client: &Client, endpoint: &str, command: ArbiterCommand) -
             };
             print_json(&shown(client.arbiters_create(&body).await, || url)?)
         }
-        ArbiterCommand::List => print_json(&shown(client.arbiters_list().await, || url)?),
+        ArbiterCommand::List => print_json(
+            &crate::list_pages::read(&url, async |after| {
+                client.arbiters_list(after, None, None, None, None).await
+            })
+            .await?,
+        ),
         ArbiterCommand::Get { arbiter_id } => {
             let arbiter = id("arbiterId", &arbiter_id)?;
             print_json(&shown(client.arbiters_get(&arbiter).await, || {
@@ -145,13 +150,23 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
                 Some(value) => Some(resolve_session(client, endpoint, "--session-id", &value).await?),
                 None => None,
             };
-            let after = after.map(|value| id("--after", &value)).transpose()?;
-            print_json(&shown(
+            let after = after.map(|value| parsed("--after", &value)).transpose()?;
+            let limit = limit.map(tumpel_api::types::PageLimit::from);
+            let (rows, _, _) = crate::list_pages::page(
                 client
-                    .rulings_list(after.as_ref(), arbiter.as_ref(), limit, session.as_ref())
+                    .rulings_list(
+                        after.as_ref(),
+                        arbiter.as_ref(),
+                        limit.as_ref(),
+                        None,
+                        None,
+                        session.as_ref(),
+                    )
                     .await,
-                || url,
-            )?)
+                &url,
+                true,
+            )?;
+            print_json(&rows)
         }
         RulingCommand::Get { ruling_id } => {
             let ruling = id("rulingId", &ruling_id)?;

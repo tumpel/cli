@@ -140,7 +140,12 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let url = format!("{}/v1/triggers", credentials.endpoint);
     match command {
-        TriggerCommand::List => print_json(&shown(client.triggers_list().await, || url)?),
+        TriggerCommand::List => print_json(
+            &crate::list_pages::read(&url, async |after| {
+                client.triggers_list(after, None, None, None, None, None).await
+            })
+            .await?,
+        ),
         TriggerCommand::Get { trigger_id } => {
             let trigger = id("triggerId", &trigger_id)?;
             print_json(&shown(client.triggers_get(&trigger).await, || {

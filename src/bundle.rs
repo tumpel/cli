@@ -7,11 +7,36 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use tumpel_api::types::{
     ConfigFileDigest, ConfigFileWrite, ConfigPersona, InlineConfigFile, InlineConfigFileSource, InlinePersonaFile,
-    InlinePersonaFileSource, LocalFilePath, PersonaFileContent, PersonaFileLimit, PersonaFilePath, PersonaFileSize,
-    PersonaFileUploadRequest, PersonaFileWrite, Sha256Digest, StoredConfigFile, StoredConfigFileSource,
-    StoredPersonaFile, StoredPersonaFileSource, TenantConfig,
+    InlinePersonaFileSource, LocalFilePath, PersonaFile, PersonaFileContent, PersonaFileLimit, PersonaFileMediaType,
+    PersonaFilePath, PersonaFileSize, PersonaFileUploadRequest, PersonaFileWrite, Sha256Digest, StoredConfigFile,
+    StoredConfigFileSource, StoredPersonaFile, StoredPersonaFileSource, TenantConfig,
 };
 use tumpel_api::{Client, ClientInfo};
+
+const LEGACY_FILE_MEDIA_TYPE: &str = "application/octet-stream";
+
+pub fn compatible_file(file: PersonaFile, endpoint: &str) -> Result<PersonaFile> {
+    let PersonaFile::Unrecognised(mut value) = file else {
+        return Ok(file);
+    };
+    if value.get("mediaType").is_some()
+        || !matches!(
+            value.get("source").and_then(serde_json::Value::as_str),
+            Some("Inline" | "Stored")
+        )
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    value["mediaType"] = serde_json::Value::from(LEGACY_FILE_MEDIA_TYPE);
+    match serde_json::from_value(value) {
+        Ok(PersonaFile::Unrecognised(_)) | Err(_) => Err(crate::unrecognised_response(endpoint).into()),
+        Ok(file) => Ok(file),
+    }
+}
+
+fn binary_media_type() -> Result<PersonaFileMediaType> {
+    crate::sessions::parsed("mediaType", LEGACY_FILE_MEDIA_TYPE)
+}
 
 pub struct LocalFile {
     pub from: LocalFilePath,
@@ -137,6 +162,7 @@ pub fn digest(file: &LocalFile) -> Result<ConfigFileDigest> {
             .try_into()
             .map_err(|error| anyhow!("{} has no usable digest: {error}", *file.from))?,
         from: file.from.clone(),
+        media_type: binary_media_type()?,
         size_bytes: PersonaFileSize(file.size()),
     })
 }
@@ -171,6 +197,7 @@ fn stored(file: &LocalFile) -> Result<ConfigFileWrite> {
     Ok(StoredConfigFile {
         digest: stored.digest,
         from: stored.from,
+        media_type: stored.media_type,
         size_bytes: stored.size_bytes,
         source: StoredConfigFileSource::Stored,
     }
@@ -204,12 +231,14 @@ pub async fn write(client: &Client, file: &LocalFile, held: bool) -> Result<Conf
             Placement::Inline(content) => InlineConfigFile {
                 content,
                 from: file.from.clone(),
+                media_type: binary_media_type()?,
                 source: InlineConfigFileSource::Inline,
             }
             .into(),
             Placement::Stored(digest, size_bytes) => StoredConfigFile {
                 digest,
                 from: file.from.clone(),
+                media_type: binary_media_type()?,
                 size_bytes,
                 source: StoredConfigFileSource::Stored,
             }
@@ -231,12 +260,14 @@ pub async fn persona_file(
             Placement::Inline(content) => InlinePersonaFile {
                 content,
                 path,
+                media_type: binary_media_type()?,
                 source: InlinePersonaFileSource::Inline,
             }
             .into(),
             Placement::Stored(digest, size_bytes) => StoredPersonaFile {
                 digest,
                 path,
+                media_type: binary_media_type()?,
                 size_bytes,
                 source: StoredPersonaFileSource::Stored,
             }

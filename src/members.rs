@@ -1,20 +1,28 @@
 use crate::sessions::{id, parsed};
-use crate::{answered, print_json, shown, signed_in, InvitationCommand, MemberCommand};
+use crate::{answered, print_json, signed_in, InvitationCommand, MemberCommand};
 use anyhow::Result;
 use tumpel_api::types::InvitationCreate;
 
 pub async fn tenants() -> Result<()> {
     let (credentials, client) = signed_in()?;
-    print_json(&shown(client.identity_list_tenants().await, || {
-        format!("{}/v1/whoami/tenants", credentials.endpoint)
-    })?)
+    print_json(
+        &crate::list_pages::read(&format!("{}/v1/whoami/tenants", credentials.endpoint), async |after| {
+            client.identity_list_tenants(after, None, None, None, None).await
+        })
+        .await?,
+    )
 }
 
 pub async fn member(command: MemberCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let url = format!("{}/v1/members", credentials.endpoint);
     match command {
-        MemberCommand::List => print_json(&shown(client.members_list().await, || url)?),
+        MemberCommand::List => print_json(
+            &crate::list_pages::read(&url, async |after| {
+                client.members_list(after, None, None, None, None).await
+            })
+            .await?,
+        ),
         MemberCommand::Remove { principal_id } => {
             let principal = id("principal_id", &principal_id)?;
             answered(client.members_remove(&principal).await, || {
@@ -44,7 +52,12 @@ pub async fn invitation(command: InvitationCommand) -> Result<()> {
             );
             Ok(())
         }
-        InvitationCommand::List => print_json(&shown(client.invitations_list().await, || url)?),
+        InvitationCommand::List => print_json(
+            &crate::list_pages::read(&url, async |after| {
+                client.invitations_list(after, None, None, None, None).await
+            })
+            .await?,
+        ),
         InvitationCommand::Revoke { invitation_id } => {
             let invitation = id("invitation_id", &invitation_id)?;
             answered(client.invitations_revoke(&invitation).await, || {

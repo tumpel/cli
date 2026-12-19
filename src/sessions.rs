@@ -12,7 +12,7 @@ use tumpel_api::types::{
     BoxRetention, EntityId, Harness, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag,
     SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
 };
-use tumpel_api::Client;
+use tumpel_api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
@@ -156,9 +156,17 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         } => patch_tags(&client, &endpoint, &session_id, &add, &remove).await,
         SessionCommand::StopFailures { session_id } => {
             let session = id("sessionId", &session_id)?;
-            print_json(&shown(client.sessions_list_stop_failures(&session).await, || {
-                format!("{endpoint}/v1/sessions/{session_id}/stop-failures")
-            })?)
+            print_json(
+                &crate::list_pages::read(
+                    &format!("{endpoint}/v1/sessions/{session_id}/stop-failures"),
+                    async |after| {
+                        client
+                            .sessions_list_stop_failures(&session, after, None, None, None, None)
+                            .await
+                    },
+                )
+                .await?,
+            )
         }
         SessionCommand::Stop {
             session_id,
@@ -178,10 +186,17 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         SessionCommand::Delete { session_id } => delete(&client, &endpoint, &session_id).await,
         SessionCommand::Handovers { session_id } => {
             let session = id("sessionId", &session_id)?;
-            print_json(&shown(
-                client.sessions_list_credential_handovers(&session).await,
-                || format!("{endpoint}/v1/sessions/{session_id}/credential-handovers"),
-            )?)
+            print_json(
+                &crate::list_pages::read(
+                    &format!("{endpoint}/v1/sessions/{session_id}/credential-handovers"),
+                    async |after| {
+                        client
+                            .sessions_list_credential_handovers(&session, after, None, None, None, None)
+                            .await
+                    },
+                )
+                .await?,
+            )
         }
         SessionCommand::Transcript { session_id, read } => {
             let session = resolve_session(&client, &endpoint, "sessionId", &session_id).await?;
@@ -252,51 +267,129 @@ async fn list(
         .transpose()?;
     let tags = tags("--tag", tag)?;
     let trigger = trigger.map(|value| id("--trigger", &value)).transpose()?;
-    let sessions = paged(
-        async |after: Option<EntityId>| -> Result<Vec<serde_json::Value>> {
-            let page = shown(
-                client
-                    .sessions_list(
-                        after.as_ref(),
-                        host.as_ref(),
-                        before.as_ref(),
-                        PAGE_SESSIONS,
-                        state.clone(),
-                        (!tags.is_empty()).then_some(&tags),
-                        trigger.as_ref(),
-                    )
-                    .await,
-                || format!("{endpoint}/v1/sessions"),
-            )?;
-            let serde_json::Value::Array(rows) = page else {
-                return Err(crate::unrecognised_response(endpoint).into());
-            };
-            Ok(rows)
-        },
-        |row: &serde_json::Value| {
-            serde_json::from_value(row["sessionId"].clone())
-                .map_err(|_| anyhow::Error::from(crate::unrecognised_response(endpoint)))
-        },
+    let sessions = session_rows(
+        client,
+        endpoint,
+        host.as_ref(),
+        before.as_ref(),
+        state.as_ref(),
+        &tags,
+        trigger.as_ref(),
     )
     .await?;
     print_sessions(&serde_json::Value::from(sessions))
 }
 
-async fn paged<T>(
-    mut page: impl AsyncFnMut(Option<EntityId>) -> Result<Vec<T>>,
-    last_id: impl Fn(&T) -> Result<EntityId>,
-) -> Result<Vec<T>> {
-    let mut rows = Vec::new();
-    let mut after = None;
-    loop {
-        let next = page(after).await?;
-        let last = next.last().filter(|_| next.len() == PAGE_SESSIONS.get() as usize);
-        after = last.map(&last_id).transpose()?;
-        rows.extend(next);
-        if after.is_none() {
-            return Ok(rows);
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+enum SessionListReply {
+    Page(tumpel_api::types::SessionPage),
+    Legacy(Vec<Session>),
+}
+
+impl ContainsUnrecognised for SessionListReply {
+    fn contains_unrecognised(&self) -> bool {
+        match self {
+            Self::Page(page) => page.contains_unrecognised(),
+            Self::Legacy(sessions) => sessions.contains_unrecognised(),
         }
     }
+}
+
+async fn session_rows(
+    client: &Client,
+    endpoint: &str,
+    host: Option<&EntityId>,
+    before: Option<&DateTime<FixedOffset>>,
+    state: Option<&SessionState>,
+    tags: &[SessionTag],
+    trigger: Option<&EntityId>,
+) -> Result<Vec<serde_json::Value>> {
+    let url = format!("{endpoint}/v1/sessions");
+    let mut rows = Vec::new();
+    let mut after = None;
+    let mut cursors = std::collections::HashSet::new();
+    let tags: Vec<_> = tags.iter().map(|tag| ("tag", tag)).collect();
+    loop {
+        let http = client
+            .client()
+            .get(&url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header("api-version", Client::api_version())
+            .query(after.as_ref().map(|value| ("after", value)).as_slice())
+            .query(host.map(|host| ("hostId", host)).as_slice())
+            .query(before.map(|before| ("lastTurnBefore", before)).as_slice())
+            .query(&[("limit", PAGE_SESSIONS)])
+            .query(state.map(|state| ("state", state)).as_slice())
+            .query(&tags)
+            .query(trigger.map(|id| ("triggerId", id)).as_slice())
+            .send()
+            .await
+            .map_err(Error::from);
+        let success = http.as_ref().is_ok_and(|http| http.status() == reqwest::StatusCode::OK);
+        let outcome: Result<ResponseValue<SessionListReply>, Error<tumpel_api::types::Problem>> = match http {
+            Ok(http) if http.status() == reqwest::StatusCode::OK => ResponseValue::from_response(http).await,
+            Ok(http)
+                if matches!(
+                    http.status().as_u16(),
+                    400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 502 | 503
+                ) =>
+            {
+                match ResponseValue::from_response(http).await {
+                    Ok(problem) => Err(Error::ErrorResponse(problem)),
+                    Err(error) => Err(error),
+                }
+            }
+            Ok(http) => Err(Error::UnexpectedResponse(http)),
+            Err(error) => Err(error),
+        };
+        let response = response(outcome, || url.clone())?;
+        if !success {
+            response.required()?;
+            return Err(crate::unrecognised_response(endpoint).into());
+        }
+        let (page, next) = session_rows_and_cursor(response.shown()?, endpoint)?;
+        rows.extend(page);
+        let Some(next) = next else { return Ok(rows) };
+        if !cursors.insert(next.clone()) {
+            return Err(crate::unrecognised_response(endpoint).into());
+        }
+        after = Some(next);
+    }
+}
+
+fn session_rows_and_cursor(
+    mut page: serde_json::Value,
+    endpoint: &str,
+) -> Result<(Vec<serde_json::Value>, Option<String>)> {
+    if let serde_json::Value::Array(rows) = page {
+        let next = if rows.len() == PAGE_SESSIONS.get() as usize {
+            let id: EntityId = serde_json::from_value(rows[rows.len() - 1]["sessionId"].clone())
+                .map_err(|_| crate::unrecognised_response(endpoint))?;
+            Some(id.to_string())
+        } else {
+            None
+        };
+        return Ok((rows, next));
+    }
+    let (Some(serde_json::Value::Array(rows)), Some(cursor)) = (
+        page.get_mut("items").map(serde_json::Value::take),
+        page.get_mut("nextCursor").map(serde_json::Value::take),
+    ) else {
+        return Err(crate::unrecognised_response(endpoint).into());
+    };
+    let next: Option<tumpel_api::types::SessionPageCursor> =
+        serde_json::from_value(cursor).map_err(|_| crate::unrecognised_response(endpoint))?;
+    Ok((rows, next.map(Into::into)))
+}
+
+async fn delete(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    answered(client.sessions_delete(&session).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}")
+    })?;
+    eprintln!("deleted session {session_id}");
+    Ok(())
 }
 
 pub async fn turn(command: TurnCommand) -> Result<()> {
@@ -325,9 +418,12 @@ pub async fn turn(command: TurnCommand) -> Result<()> {
         }
         TurnCommand::List { session_id } => {
             let session = id("sessionId", &session_id)?;
-            print_json(&shown(client.turns_list(&session).await, || {
-                format!("{endpoint}/v1/sessions/{session_id}/turns")
-            })?)
+            print_json(
+                &crate::list_pages::read(&format!("{endpoint}/v1/sessions/{session_id}/turns"), async |after| {
+                    client.turns_list(&session, after, None, None, None, None).await
+                })
+                .await?,
+            )
         }
         TurnCommand::Cancel { turn_id } => {
             let turn = id("turnId", &turn_id)?;
@@ -346,9 +442,12 @@ pub async fn turn(command: TurnCommand) -> Result<()> {
         }
         TurnCommand::ListSteers { turn_id } => {
             let turn = id("turnId", &turn_id)?;
-            print_json(&shown(client.turns_list_steers(&turn).await, || {
-                format!("{endpoint}/v1/turns/{turn_id}/steers")
-            })?)
+            print_json(
+                &crate::list_pages::read(&format!("{endpoint}/v1/turns/{turn_id}/steers"), async |after| {
+                    client.turns_list_steers(&turn, after, None, None, None, None).await
+                })
+                .await?,
+            )
         }
         TurnCommand::Failure { turn_id } => {
             let turn = id("turnId", &turn_id)?;
@@ -365,9 +464,13 @@ pub async fn snapshot(command: SnapshotCommand) -> Result<()> {
     match command {
         SnapshotCommand::List { session_id } => {
             let session = id("sessionId", &session_id)?;
-            print_json(&shown(client.snapshots_list(&session).await, || {
-                format!("{endpoint}/v1/sessions/{session_id}/snapshots")
-            })?)
+            print_json(
+                &crate::list_pages::read(
+                    &format!("{endpoint}/v1/sessions/{session_id}/snapshots"),
+                    async |after| client.snapshots_list(&session, after, None, None, None, None).await,
+                )
+                .await?,
+            )
         }
         SnapshotCommand::Get { snapshot_id } => {
             let snapshot = id("snapshotId", &snapshot_id)?;
@@ -376,15 +479,6 @@ pub async fn snapshot(command: SnapshotCommand) -> Result<()> {
             })?)
         }
     }
-}
-
-async fn delete(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
-    let session = id("sessionId", session_id)?;
-    answered(client.sessions_delete(&session).await, || {
-        format!("{endpoint}/v1/sessions/{session_id}")
-    })?;
-    eprintln!("deleted session {session_id}");
-    Ok(())
 }
 
 async fn archive(
@@ -407,29 +501,19 @@ async fn archive(
         let before = last_turn_before
             .map(|value| parsed::<DateTime<FixedOffset>>("--last-turn-before", &value))
             .transpose()?;
-        paged(
-            async |after: Option<EntityId>| -> Result<Vec<EntityId>> {
-                answered(
-                    client
-                        .sessions_list(
-                            after.as_ref(),
-                            None,
-                            before.as_ref(),
-                            PAGE_SESSIONS,
-                            state.clone(),
-                            None,
-                            None,
-                        )
-                        .await,
-                    || format!("{endpoint}/v1/sessions"),
-                )?
-                .iter()
-                .map(|session| Ok(session_parts(session, endpoint)?.0.clone()))
-                .collect()
-            },
-            |id| Ok(id.clone()),
-        )
-        .await?
+        session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
+            .await?
+            .into_iter()
+            .map(|row| {
+                let state: SessionState =
+                    serde_json::from_value(row["state"].clone()).map_err(|_| crate::unrecognised_response(endpoint))?;
+                if state.contains_unrecognised() {
+                    return Err(crate::unrecognised_response(endpoint).into());
+                }
+                serde_json::from_value(row["sessionId"].clone())
+                    .map_err(|_| crate::unrecognised_response(endpoint).into())
+            })
+            .collect::<Result<Vec<EntityId>>>()?
     } else {
         let mut resolved: HashMap<String, EntityId> = HashMap::new();
         let mut sessions = Vec::new();

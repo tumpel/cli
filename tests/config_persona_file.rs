@@ -72,7 +72,7 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
     assert_eq!(
         serde_json::from_str::<Value>(body).unwrap(),
         json!({"config": config, "expiryValues": [], "files": [
-            {"digest": digest, "from": "AGENTS.md", "sizeBytes": 43}
+            {"digest": digest, "from": "AGENTS.md", "mediaType": "application/octet-stream", "sizeBytes": 43}
         ], "secretValues": []})
     );
 
@@ -103,7 +103,7 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
     assert_eq!(
         serde_json::from_str::<Value>(body).unwrap(),
         json!({"config": config, "expiryValues": [], "files": [
-            {"content": inline, "from": "AGENTS.md", "source": "Inline"}
+            {"content": inline, "from": "AGENTS.md", "mediaType": "application/octet-stream", "source": "Inline"}
         ], "secretValues": []})
     );
 }

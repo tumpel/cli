@@ -28,9 +28,12 @@ async fn read_updated_at(client: &Client, endpoint: &str, connector_id: &str, id
 
 async fn run(client: &Client, endpoint: &str, command: ConnectorCommand) -> Result<()> {
     match command {
-        ConnectorCommand::List => print_json(&shown(client.connectors_list().await, || {
-            format!("{endpoint}/v1/connectors")
-        })?),
+        ConnectorCommand::List => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/connectors"), async |after| {
+                client.connectors_list(after, None, None, None).await
+            })
+            .await?,
+        ),
         ConnectorCommand::Get { connector_id } => {
             let id = entity_id(&connector_id, "connector")?;
             print_json(&shown(client.connectors_get(&id).await, || {

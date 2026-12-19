@@ -60,7 +60,12 @@ async fn run(client: &Client, endpoint: &str, command: CrewCommand) -> Result<()
             };
             print_json(&shown(client.crews_create(&body).await, || url)?)
         }
-        CrewCommand::List => print_json(&shown(client.crews_list().await, || url)?),
+        CrewCommand::List => print_json(
+            &crate::list_pages::read(&url, async |after| {
+                client.crews_list(after, None, None, None, None).await
+            })
+            .await?,
+        ),
         CrewCommand::Get { crew_id } => {
             let crew = id("crewId", &crew_id)?;
             print_json(&shown(client.crews_get(&crew).await, || format!("{url}/{crew_id}"))?)

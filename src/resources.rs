@@ -142,16 +142,18 @@ async fn persona_update(
             .files
             .into_iter()
             .map(|held| {
-                Ok(match held {
+                Ok(match crate::bundle::compatible_file(held, url)? {
                     PersonaFile::InlinePersonaFileRead(held) => InlinePersonaFile {
                         content: held.content,
                         path: held.path,
+                        media_type: held.media_type,
                         source: InlinePersonaFileSource::Inline,
                     }
                     .into(),
                     PersonaFile::StoredPersonaFileRead(held) => StoredPersonaFile {
                         digest: held.digest,
                         path: held.path,
+                        media_type: held.media_type,
                         size_bytes: held.size_bytes,
                         source: StoredPersonaFileSource::Stored,
                     }
@@ -363,15 +365,21 @@ fn paused(host: &Host) -> Option<String> {
 }
 
 pub async fn host_list(client: &Client) -> Result<()> {
-    let listed = response(client.hosts_list().await, || format!("{}/v1/hosts", client.baseurl()))?;
-    let notes: Vec<String> = match &listed {
-        ApiResponse::Answer(hosts) => hosts
-            .iter()
-            .flat_map(|host| capacity(host).into_iter().chain(paused(host)))
-            .collect(),
-        ApiResponse::Refusal(_) | ApiResponse::Unrecognised(..) => Vec::new(),
-    };
-    print_json(&listed.shown()?)?;
+    let url = format!("{}/v1/hosts", client.baseurl());
+    let listed = crate::list_pages::read(&url, async |after| {
+        client.hosts_list(after, None, None, None, None, None, None).await
+    })
+    .await?;
+    let notes: Vec<String> = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|row| match serde_json::from_value::<Host>(row.clone()) {
+            Ok(host) => capacity(&host).into_iter().chain(paused(&host)),
+            Err(_) => None.into_iter().chain(None),
+        })
+        .collect();
+    print_json(&listed)?;
     for note in notes {
         eprintln!("{note}");
     }
@@ -391,6 +399,7 @@ pub async fn host_patch(
         name: name.map(|name| parsed("--name", &name)).transpose()?,
         memory_oversubscription_percent,
         disk_oversubscription_percent,
+        runtime: None,
         placement: placement
             .map(|placement| parsed("--placement", &placement))
             .transpose()?,
@@ -455,12 +464,20 @@ pub async fn harnesses(command: HarnessCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
-        HarnessCommand::List => print_json(&shown(client.harness_catalog_list().await, || {
-            format!("{endpoint}/v1/harnesses")
-        })?),
-        HarnessCommand::ListPins => print_json(&shown(client.harness_catalog_list_pins().await, || {
-            format!("{endpoint}/v1/harnesses/pins")
-        })?),
+        HarnessCommand::List => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/harnesses"), async |after| {
+                client.harness_catalog_list(after, None, None, None, None).await
+            })
+            .await?,
+        ),
+        HarnessCommand::ListPins => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/harnesses/pins"), async |after| {
+                client
+                    .harness_catalog_list_pins(after, None, None, None, None, None)
+                    .await
+            })
+            .await?,
+        ),
         HarnessCommand::Pin { harness: name, version } => {
             let body = HarnessPinCreate {
                 harness: harness(&name)?,
@@ -547,9 +564,12 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
                 format!("{endpoint}/v1/personas")
             })?)
         }
-        PersonaCommand::List => print_persona_json(&mut shown(client.personas_list().await, || {
-            format!("{endpoint}/v1/personas")
-        })?),
+        PersonaCommand::List => print_persona_json(
+            &mut crate::list_pages::read(&format!("{endpoint}/v1/personas"), async |after| {
+                client.personas_list(after, None, None, None, None, None).await
+            })
+            .await?,
+        ),
         PersonaCommand::Get { persona_id } => {
             let id = entity_id(&persona_id, "persona")?;
             print_persona_json(&mut shown(client.personas_get(&id).await, || {
@@ -661,9 +681,12 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
                 format!("{endpoint}/v1/secret-sets")
             })?)
         }
-        SecretSetCommand::List => print_json(&shown(client.secret_sets_list().await, || {
-            format!("{endpoint}/v1/secret-sets")
-        })?),
+        SecretSetCommand::List => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/secret-sets"), async |after| {
+                client.secret_sets_list(after, None, None, None).await
+            })
+            .await?,
+        ),
         SecretSetCommand::Get { secret_set_id } => {
             let id = entity_id(&secret_set_id, "secret set")?;
             print_json(&shown(client.secret_sets_get(&id).await, || {

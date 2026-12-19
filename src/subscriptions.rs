@@ -37,10 +37,14 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
             let state = state
                 .map(|value| parsed::<SubscriptionState>("--state", &value))
                 .transpose()?;
-            print_json(&shown(
-                client.subscriptions_list(session.as_ref(), state).await,
-                || url,
-            )?)
+            print_json(
+                &crate::list_pages::read(&url, async |after| {
+                    client
+                        .subscriptions_list(after, None, None, None, session.as_ref(), state.clone())
+                        .await
+                })
+                .await?,
+            )
         }
         SubscriptionCommand::Get { subscription_id } => {
             let subscription = id("subscriptionId", &subscription_id)?;
