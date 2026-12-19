@@ -128,3 +128,56 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
         Value::from(sessions)
     );
 }
+
+#[tokio::test]
+async fn session_list_keeps_state_and_tag_when_following_v84_cursors() {
+    let mut first = session(2);
+    let mut second = session(1);
+    for row in [&mut first, &mut second] {
+        row["lastTurn"].as_object_mut().unwrap().remove("prompt");
+        row["tags"] = json!(["nightly"]);
+    }
+    let answers = [
+        json!({"items": [first], "nextCursor": "2:00000000-0000-4000-8000-000000000002"}),
+        json!({"items": [second], "nextCursor": null}),
+    ]
+    .into_iter()
+    .map(|page| {
+        let body = page.to_string();
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .collect();
+    let (endpoint, served) = support::serve(answers).await;
+    let directory = tempfile::tempdir().unwrap();
+    let credentials = directory.path().join("env");
+    std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_tumpel"))
+            .env_clear()
+            .env("TUMPEL_ENDPOINT", endpoint)
+            .env("TUMPEL_ENV_FILE", credentials)
+            .current_dir(directory.path())
+            .args(["session", "list", "--state", "Idle", "--tag", "nightly"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("CLI scenario timed out")
+    .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!([first, second])
+    );
+    assert_eq!(
+        served.await.unwrap(),
+        [
+            "GET /v1/sessions?limit=50&state=Idle&tag=nightly HTTP/1.1",
+            "GET /v1/sessions?after=2%3A00000000-0000-4000-8000-000000000002&limit=50&state=Idle&tag=nightly HTTP/1.1",
+        ]
+    );
+}

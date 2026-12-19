@@ -37,9 +37,12 @@ pub async fn claude_setup(command: ClaudeSetupCommand) -> Result<()> {
         }
         ClaudeSetupCommand::List { secret_set_id } => {
             let set = id("secretSetId", &secret_set_id)?;
-            print_json(&shown(client.claude_setups_list(&set).await, || {
-                format!("{endpoint}/v1/claude-setups?secretSetId={secret_set_id}")
-            })?)
+            print_json(
+                &crate::list_pages::read(&format!("{endpoint}/v1/claude-setups"), async |after| {
+                    client.claude_setups_list(after, None, None, None, None, &set).await
+                })
+                .await?,
+            )
         }
         ClaudeSetupCommand::Get { claude_setup_id } => {
             let setup = id("claudeSetupId", &claude_setup_id)?;

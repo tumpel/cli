@@ -7,6 +7,7 @@ mod connectors;
 mod crews;
 mod events;
 mod limits;
+mod list_pages;
 mod members;
 mod metrics;
 mod mistral;
@@ -533,7 +534,7 @@ enum RulingCommand {
         /// Only the rulings a turn of this session asked for; the sessionId or name tumpel session list prints.
         #[arg(long)]
         session_id: Option<String>,
-        /// Only the rulings after this `rulingId`, the last one the previous page printed.
+        /// Continue from the cursor printed by the previous page, or its last rulingId on an older server.
         #[arg(long)]
         after: Option<String>,
         /// The most rulings to print.
@@ -1483,7 +1484,7 @@ enum PrebuildCommand {
         #[arg(long)]
         repository: Option<String>,
     },
-    /// List the newest prebuild of each repository you have prebuilt, ordered by repository.
+    /// List the newest prebuild of each repository you have prebuilt.
     ListLatest,
     /// Show one prebuild.
     Get {
@@ -1958,9 +1959,12 @@ async fn devices(command: DevicesCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
-        DevicesCommand::List => print_json(&shown(client.devices_list().await, || {
-            format!("{endpoint}/v1/devices")
-        })?),
+        DevicesCommand::List => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/devices"), async |after| {
+                client.devices_list(after, None, None, None).await
+            })
+            .await?,
+        ),
         DevicesCommand::Revoke { device_id } => {
             let id = device_id
                 .clone()
@@ -1995,9 +1999,12 @@ async fn host(command: HostCommand) -> Result<()> {
             );
             Ok(())
         }
-        HostCommand::ListTokens => print_json(&shown(client.enrolment_tokens_list().await, || {
-            format!("{endpoint}/v1/enrolment-tokens")
-        })?),
+        HostCommand::ListTokens => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/enrolment-tokens"), async |after| {
+                client.enrolment_tokens_list(after, None, None, None).await
+            })
+            .await?,
+        ),
         HostCommand::RevokeToken { enrolment_token_id } => {
             let id = sessions::id("enrolment_token_id", &enrolment_token_id)?;
             answered(client.enrolment_tokens_revoke(&id).await, || {
@@ -2007,9 +2014,12 @@ async fn host(command: HostCommand) -> Result<()> {
             Ok(())
         }
         HostCommand::List => resources::host_list(&client).await,
-        HostCommand::ListUsage => print_json(&shown(client.hosts_list_usage().await, || {
-            format!("{endpoint}/v1/hosts/usage")
-        })?),
+        HostCommand::ListUsage => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/hosts/usage"), async |after| {
+                client.hosts_list_usage(after, None, None, None).await
+            })
+            .await?,
+        ),
         HostCommand::Get { host_id } => resources::host_get(&client, host_id).await,
         HostCommand::SetLabels { host_id, labels } => resources::host_set_labels(host_id, labels).await,
         HostCommand::PatchLabels { host_id, add, remove } => resources::host_patch_labels(host_id, add, remove).await,
@@ -2086,9 +2096,17 @@ async fn github(command: GithubCommand) -> Result<()> {
         GithubCommand::Get => print_json(&shown(client.git_hub_connections_get().await, || {
             format!("{endpoint}/v1/github-connection")
         })?),
-        GithubCommand::List => print_json(&shown(client.git_hub_connections_list().await, || {
-            format!("{endpoint}/v1/github-connection/installations")
-        })?),
+        GithubCommand::List => print_json(
+            &crate::list_pages::read(
+                &format!("{endpoint}/v1/github-connection/installations"),
+                async |after| {
+                    client
+                        .git_hub_connections_list(None, after, None, None, None, None)
+                        .await
+                },
+            )
+            .await?,
+        ),
         GithubCommand::Delete { installation_id } => {
             let installation = sessions::parsed("installation_id", &installation_id)?;
             answered(client.git_hub_connections_delete(&installation).await, || {
@@ -2099,18 +2117,31 @@ async fn github(command: GithubCommand) -> Result<()> {
             );
             Ok(())
         }
-        GithubCommand::ListRepositories => {
-            print_json(&shown(client.git_hub_connections_list_repositories().await, || {
-                format!("{endpoint}/v1/github-connection/repositories")
-            })?)
-        }
+        GithubCommand::ListRepositories => print_json(
+            &crate::list_pages::read(
+                &format!("{endpoint}/v1/github-connection/repositories"),
+                async |after| {
+                    client
+                        .git_hub_connections_list_repositories(after, None, None, None, None, None)
+                        .await
+                },
+            )
+            .await?,
+        ),
         GithubCommand::ListIssues { owner, name } => {
             let login = sessions::parsed("owner", &owner)?;
             let repository = sessions::parsed("name", &name)?;
-            print_json(&shown(
-                client.git_hub_connections_list_issues(&login, &repository).await,
-                || format!("{endpoint}/v1/github-connection/repositories/{owner}/{name}/issues"),
-            )?)
+            print_json(
+                &crate::list_pages::read(
+                    &format!("{endpoint}/v1/github-connection/repositories/{owner}/{name}/issues"),
+                    async |after| {
+                        client
+                            .git_hub_connections_list_issues(&login, &repository, after, None, None, None, None)
+                            .await
+                    },
+                )
+                .await?,
+            )
         }
     }
 }

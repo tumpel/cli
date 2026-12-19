@@ -13,18 +13,18 @@ use tumpel_api::types::{
 use tumpel_api::types::{
     ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
     ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
-    EffectiveHarnessVersion, EnvironmentVariableName, HarnessPinCreate, Host, HostState, Persona, PersonaFile,
-    PersonaFilePath, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource,
+    EffectiveHarnessVersion, EntityId, EnvironmentVariableName, HarnessPinCreate, Host, HostState, Persona,
+    PersonaFile, PersonaFilePath, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource,
     SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, Sha256Digest,
     SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind,
     TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
 };
 use tumpel_api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 
-fn held_digest<'a>(file: &'a PersonaFile, endpoint: &str) -> Result<&'a Sha256Digest> {
-    Ok(match file {
-        PersonaFile::InlinePersonaFileRead(file) => &file.digest,
-        PersonaFile::StoredPersonaFileRead(file) => &file.digest,
+fn held_digest(file: PersonaFile, endpoint: &str) -> Result<Sha256Digest> {
+    Ok(match bundle::compatible_file(file, endpoint)? {
+        PersonaFile::InlinePersonaFileRead(file) => file.digest,
+        PersonaFile::StoredPersonaFileRead(file) => file.digest,
         PersonaFile::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
     })
 }
@@ -37,10 +37,10 @@ fn connector_identity<'a>(connector: &'a Connector, endpoint: &str) -> Result<(&
     })
 }
 
-fn held_path<'a>(file: &'a PersonaFile, endpoint: &str) -> Result<&'a PersonaFilePath> {
-    Ok(match file {
-        PersonaFile::InlinePersonaFileRead(file) => &file.path,
-        PersonaFile::StoredPersonaFileRead(file) => &file.path,
+fn held_path(file: PersonaFile, endpoint: &str) -> Result<PersonaFilePath> {
+    Ok(match bundle::compatible_file(file, endpoint)? {
+        PersonaFile::InlinePersonaFileRead(file) => file.path,
+        PersonaFile::StoredPersonaFileRead(file) => file.path,
         PersonaFile::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint).into()),
     })
 }
@@ -109,16 +109,93 @@ pub struct Live {
     pub triggers: Vec<Trigger>,
 }
 
+pub async fn personas(client: &Client) -> Result<Vec<Persona>> {
+    let endpoint = format!("{}/v1/personas", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client.personas_list(after, None, None, None, None, None).await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
+    let endpoint = format!("{}/v1/secret-sets", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client.secret_sets_list(after, None, None, None).await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn pins(client: &Client) -> Result<Vec<EffectiveHarnessVersion>> {
+    let endpoint = format!("{}/v1/harnesses/pins", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client
+            .harness_catalog_list_pins(after, None, None, None, None, None)
+            .await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn hosts(client: &Client) -> Result<Vec<Host>> {
+    let endpoint = format!("{}/v1/hosts", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client.hosts_list(after, None, None, None, None, None, None).await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn connectors(client: &Client) -> Result<Vec<Connector>> {
+    let endpoint = format!("{}/v1/connectors", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client.connectors_list(after, None, None, None).await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub async fn trigger_rows(client: &Client) -> Result<Vec<Value>> {
+    let endpoint = format!("{}/v1/triggers", client.baseurl());
+    let rows = crate::list_pages::read(&endpoint, async |after| {
+        client.triggers_list(after, None, None, None, None, None).await
+    })
+    .await?;
+    crate::list_pages::typed(rows, &endpoint)
+}
+
+pub fn trigger_id(row: &Value, endpoint: &str) -> Result<EntityId> {
+    serde_json::from_value(row["triggerId"].clone()).map_err(|_| crate::unrecognised_response(endpoint).into())
+}
+
+pub async fn trigger(client: &Client, row: &Value) -> Result<Trigger> {
+    if row.get("prompt").is_some() {
+        return serde_json::from_value(row.clone()).map_err(|_| crate::unrecognised_response(client.baseurl()).into());
+    }
+    let id = trigger_id(row, client.baseurl())?;
+    crate::answered(client.triggers_get(&id).await, || {
+        format!("{}/v1/triggers/{id}", client.baseurl())
+    })
+}
+
+pub async fn triggers(client: &Client) -> Result<Vec<Trigger>> {
+    let rows = trigger_rows(client).await?;
+    let mut triggers = Vec::with_capacity(rows.len());
+    for row in &rows {
+        triggers.push(trigger(client, row).await?);
+    }
+    Ok(triggers)
+}
+
 pub async fn live(client: &Client) -> Result<Live> {
     Ok(Live {
-        personas: crate::answered(client.personas_list().await, || client.baseurl().to_string())?,
-        secret_sets: crate::answered(client.secret_sets_list().await, || client.baseurl().to_string())?,
-        pins: crate::answered(client.harness_catalog_list_pins().await, || {
-            client.baseurl().to_string()
-        })?,
-        hosts: crate::answered(client.hosts_list().await, || client.baseurl().to_string())?,
-        connectors: crate::answered(client.connectors_list().await, || client.baseurl().to_string())?,
-        triggers: crate::answered(client.triggers_list().await, || client.baseurl().to_string())?,
+        personas: personas(client).await?,
+        secret_sets: secret_sets(client).await?,
+        pins: pins(client).await?,
+        hosts: hosts(client).await?,
+        connectors: connectors(client).await?,
+        triggers: triggers(client).await?,
     })
 }
 
@@ -355,11 +432,11 @@ pub async fn apply(client: &Client, file: &Path, lookup: impl Fn(&str) -> Option
     let config = parse(file)?;
     let files = bundle::read(file, &config)?;
     let values = secret_values(&config.secret_sets, &lookup)?;
-    let personas = crate::answered(client.personas_list().await, || client.baseurl().to_string())?;
-    let held: HashSet<&str> = personas
-        .iter()
-        .flat_map(|persona| persona.files.iter())
-        .map(|file| Ok(held_digest(file, client.baseurl())?.as_str()))
+    let personas = personas(client).await?;
+    let held: HashSet<String> = personas
+        .into_iter()
+        .flat_map(|persona| persona.files)
+        .map(|file| held_digest(file, client.baseurl()).map(Into::into))
         .collect::<Result<_>>()?;
     let mut writes = Vec::with_capacity(files.len());
     for local in &files {
@@ -526,9 +603,8 @@ fn starter_hosts(hosts: &[Host], endpoint: &str) -> Result<Vec<ConfigHost>> {
         .collect()
 }
 
-pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
-    let secret_sets = live
-        .secret_sets
+fn starter_secret_sets(secret_sets: &[SecretSet], endpoint: &str) -> Result<Vec<ConfigSecretSet>> {
+    secret_sets
         .iter()
         .map(|secret_set| {
             Ok(ConfigSecretSet {
@@ -540,7 +616,11 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                     .collect::<Result<_>>()?,
             })
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
+
+pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
+    let secret_sets = starter_secret_sets(&live.secret_sets, endpoint)?;
     let connector_names: HashMap<&str, &DisplayName> = live
         .connectors
         .iter()
@@ -553,6 +633,8 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
         .collect();
     Ok(TenantConfig {
         schema: None,
+        arbiters: Vec::new(),
+        crews: Vec::new(),
         triggers: starter_triggers(&live.personas, &live.triggers, endpoint)?,
         personas: live
             .personas
@@ -597,13 +679,14 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
                         .files
                         .iter()
                         .map(|file| {
-                            let from = starter_path(&persona.name, held_path(file, endpoint)?);
+                            let path = held_path(file.clone(), endpoint)?;
+                            let from = starter_path(&persona.name, &path);
                             Ok(ConfigPersonaFile {
                                 from: from
                                     .clone()
                                     .try_into()
                                     .map_err(|error| anyhow!("{from} is not a usable local path: {error}"))?,
-                                path: held_path(file, endpoint)?.clone(),
+                                path,
                             })
                         })
                         .collect::<Result<_>>()?,
