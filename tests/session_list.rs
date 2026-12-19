@@ -130,7 +130,7 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
 }
 
 #[tokio::test]
-async fn session_list_keeps_state_and_tag_when_following_v84_cursors() {
+async fn session_list_keeps_filters_and_prints_total_once_across_pages() {
     let mut first = session(2);
     let mut second = session(1);
     for row in [&mut first, &mut second] {
@@ -138,8 +138,8 @@ async fn session_list_keeps_state_and_tag_when_following_v84_cursors() {
         row["tags"] = json!(["nightly"]);
     }
     let answers = [
-        json!({"items": [first], "nextCursor": "2:00000000-0000-4000-8000-000000000002"}),
-        json!({"items": [second], "nextCursor": null}),
+        json!({"items": [first], "nextCursor": "2:00000000-0000-4000-8000-000000000002", "total": 3}),
+        json!({"items": [second], "nextCursor": null, "total": 3}),
     ]
     .into_iter()
     .map(|page| {
@@ -169,6 +169,10 @@ async fn session_list_keeps_state_and_tag_when_following_v84_cursors() {
     .expect("CLI scenario timed out")
     .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "00000000-0000-4000-8000-000000000002\n00000000-0000-4000-8000-000000000001\nMatching sessions: 3\n"
+    );
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         json!([first, second])
