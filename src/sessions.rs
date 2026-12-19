@@ -267,7 +267,7 @@ async fn list(
         .transpose()?;
     let tags = tags("--tag", tag)?;
     let trigger = trigger.map(|value| id("--trigger", &value)).transpose()?;
-    let sessions = session_rows(
+    let (sessions, total) = session_rows(
         client,
         endpoint,
         host.as_ref(),
@@ -277,7 +277,11 @@ async fn list(
         trigger.as_ref(),
     )
     .await?;
-    print_sessions(&serde_json::Value::from(sessions))
+    print_sessions(&serde_json::Value::from(sessions))?;
+    if let Some(total) = total {
+        eprintln!("Matching sessions: {total}");
+    }
+    Ok(())
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -304,9 +308,10 @@ async fn session_rows(
     state: Option<&SessionState>,
     tags: &[SessionTag],
     trigger: Option<&EntityId>,
-) -> Result<Vec<serde_json::Value>> {
+) -> Result<(Vec<serde_json::Value>, Option<u64>)> {
     let url = format!("{endpoint}/v1/sessions");
     let mut rows = Vec::new();
+    let mut total = None;
     let mut after = None;
     let mut cursors = std::collections::HashSet::new();
     let tags: Vec<_> = tags.iter().map(|tag| ("tag", tag)).collect();
@@ -348,9 +353,15 @@ async fn session_rows(
             response.required()?;
             return Err(crate::unrecognised_response(endpoint).into());
         }
-        let (page, next) = session_rows_and_cursor(response.shown()?, endpoint)?;
+        let answer = response.shown()?;
+        if after.is_none() {
+            total = answer.get("total").and_then(serde_json::Value::as_u64);
+        }
+        let (page, next) = session_rows_and_cursor(answer, endpoint)?;
         rows.extend(page);
-        let Some(next) = next else { return Ok(rows) };
+        let Some(next) = next else {
+            return Ok((rows, total));
+        };
         if !cursors.insert(next.clone()) {
             return Err(crate::unrecognised_response(endpoint).into());
         }
@@ -503,6 +514,7 @@ async fn archive(
             .transpose()?;
         session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
             .await?
+            .0
             .into_iter()
             .map(|row| {
                 let state: SessionState =
