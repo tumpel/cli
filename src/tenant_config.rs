@@ -536,9 +536,8 @@ pub fn starter(live: &Live, endpoint: &str) -> Result<TenantConfig> {
     projected(live, endpoint, true)
 }
 
-pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
-    let secret_sets = live
-        .secret_sets
+fn projected_secret_sets(secret_sets: &[SecretSet], endpoint: &str, for_apply: bool) -> Result<Vec<ConfigSecretSet>> {
+    secret_sets
         .iter()
         .map(|secret_set| {
             Ok(ConfigSecretSet {
@@ -553,7 +552,11 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
                     .collect::<Result<_>>()?,
             })
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
+
+pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
+    let secret_sets = projected_secret_sets(&live.secret_sets, endpoint, for_apply)?;
     let connector_names: HashMap<&str, &DisplayName> = live
         .connectors
         .iter()

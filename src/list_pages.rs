@@ -54,7 +54,7 @@ where
                         let legacy = serde_json::json!({ "items": array, "nextCursor": null });
                         match serde_json::from_value::<P>(legacy.clone()) {
                             Ok(page) => Ok(ResponseValue::new(
-                                page,
+                                V84(page),
                                 reqwest::StatusCode::OK,
                                 reqwest::header::HeaderMap::new(),
                             )),
@@ -64,9 +64,10 @@ where
                     Err(_) => Err(Error::InvalidResponsePayload(body, error)),
                 }
             }
-            response => response,
+            Ok(page) => page.map(V84),
+            Err(error) => Err(error),
         };
-        let page = shown(response.and_then(|page| page.map(V84)), || endpoint.to_string())?;
+        let page = shown(response, || endpoint.to_string())?;
         let (Some(Value::Array(rows)), Some(cursor)) = (page.get("items"), page.get("nextCursor")) else {
             return Err(unrecognised_response(endpoint).into());
         };

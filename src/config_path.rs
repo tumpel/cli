@@ -811,10 +811,11 @@ async fn written(client: &Client, endpoint: &str, write: Write) -> Result<()> {
             format!("{endpoint}/v1/harnesses/pins")
         })?),
         Write::Unpin(harness) => {
+            let name = harness.to_string();
             answered(client.harness_catalog_unpin(harness).await, || {
-                format!("{endpoint}/v1/harnesses/pins/{harness}")
+                format!("{endpoint}/v1/harnesses/pins/{name}")
             })?;
-            eprintln!("unpinned {harness}");
+            eprintln!("unpinned {name}");
             Ok(())
         }
         Write::Host(id, body) => print_json(&shown(client.hosts_patch_labels(&id, &body).await, || {
