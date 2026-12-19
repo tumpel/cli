@@ -1289,3 +1289,52 @@ async fn prebuild_list_keeps_the_repository_filter_when_following_a_cursor() {
     .await;
     assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
 }
+
+#[tokio::test]
+async fn ruling_list_prints_the_cursor_for_explicit_pages_and_follows_it_by_default() {
+    let first = json!({
+        "rulingId": ID, "tenantId": ID, "arbiterId": OTHER_ID, "caller": {"kind": "Person", "principalId": ID},
+        "confidence": 0.9, "cost": {"costBasis": "NotReported"}, "createdAt": 2, "inputTokens": 1,
+        "latencyMilliseconds": 5, "model": "jev-1.14.0", "outcome": {"kind": "Pending"}, "outputTokens": 1,
+        "pick": "retry", "provider": "OpenRouter", "question": "Retry?"
+    });
+    let mut second = first.clone();
+    second["rulingId"] = json!(THIRD_ID);
+    second["createdAt"] = json!(1);
+    let cursor = "2:opaque";
+    let first_page = json!({"items": [first], "nextCursor": cursor});
+    let last_page = json!({"items": [second], "nextCursor": null});
+
+    let output = http(
+        &["ruling", "list", "--limit", "1"],
+        &[("GET /v1/rulings?limit=1 HTTP/1.1", &first_page)],
+        0,
+        false,
+        "Next cursor 2:opaque\n",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([first]));
+
+    let output = http(
+        &["ruling", "list", "--limit", "1", "--after", cursor],
+        &[("GET /v1/rulings?after=2%3Aopaque&limit=1 HTTP/1.1", &last_page)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([second]));
+
+    let output = http(
+        &["ruling", "list"],
+        &[
+            ("GET /v1/rulings HTTP/1.1", &first_page),
+            ("GET /v1/rulings?after=2%3Aopaque HTTP/1.1", &last_page),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([first, second]));
+}

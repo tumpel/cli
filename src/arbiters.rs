@@ -152,21 +152,20 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
             };
             let after = after.map(|value| parsed("--after", &value)).transpose()?;
             let limit = limit.map(tumpel_api::types::PageLimit::from);
-            let (rows, _, _) = crate::list_pages::page(
+            let fetch = async |after: Option<&tumpel_api::types::ListCursor>| {
                 client
-                    .rulings_list(
-                        after.as_ref(),
-                        arbiter.as_ref(),
-                        limit.as_ref(),
-                        None,
-                        None,
-                        session.as_ref(),
-                    )
-                    .await,
-                &url,
-                true,
-            )?;
-            print_json(&rows)
+                    .rulings_list(after, arbiter.as_ref(), limit.as_ref(), None, None, session.as_ref())
+                    .await
+            };
+            if after.is_none() && limit.is_none() {
+                return print_json(&crate::list_pages::read(&url, fetch).await?);
+            }
+            let (rows, next_cursor) = crate::list_pages::page(fetch(after.as_ref()).await, &url, true)?;
+            print_json(&rows)?;
+            if let Some(cursor) = next_cursor {
+                eprintln!("Next cursor {cursor}");
+            }
+            Ok(())
         }
         RulingCommand::Get { ruling_id } => {
             let ruling = id("rulingId", &ruling_id)?;

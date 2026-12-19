@@ -17,9 +17,8 @@ where
     let mut after = None;
     let mut cursors = HashSet::new();
     loop {
-        let (rows, cursor, _) = page(fetch(after.as_ref()).await, endpoint, after.is_none())?;
+        let (rows, next) = page(fetch(after.as_ref()).await, endpoint, after.is_none())?;
         items.extend(rows);
-        let next: Option<ListCursor> = serde_json::from_value(cursor).map_err(|_| unrecognised_response(endpoint))?;
         let Some(next) = next else {
             return Ok(Value::Array(items));
         };
@@ -34,7 +33,7 @@ pub fn page<P>(
     response: Result<ResponseValue<P>, Error<Problem>>,
     endpoint: &str,
     allow_array: bool,
-) -> Result<(Vec<Value>, Value, bool)>
+) -> Result<(Vec<Value>, Option<ListCursor>)>
 where
     P: DeserializeOwned + Serialize + std::fmt::Debug + ContainsUnrecognised,
 {
@@ -65,8 +64,8 @@ where
     ) else {
         return Err(unrecognised_response(endpoint).into());
     };
-    let is_legacy = legacy.is_some();
-    Ok((legacy.unwrap_or(rows), cursor, is_legacy))
+    let cursor = serde_json::from_value(cursor).map_err(|_| unrecognised_response(endpoint))?;
+    Ok((legacy.unwrap_or(rows), cursor))
 }
 
 pub fn typed<T: DeserializeOwned>(items: Value, endpoint: &str) -> Result<Vec<T>> {

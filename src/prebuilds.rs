@@ -39,16 +39,12 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
                 .await?,
             )
         }
-        PrebuildCommand::ListLatest => {
-            let mut rows = crate::list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
+        PrebuildCommand::ListLatest => print_json(
+            &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
                 client.prebuilds_list_latest(after, None, None, None, None).await
             })
-            .await?;
-            if let Some(items) = rows.as_array_mut() {
-                items.sort_by(|left, right| left["repository"].as_str().cmp(&right["repository"].as_str()));
-            }
-            print_json(&rows)
-        }
+            .await?,
+        ),
         PrebuildCommand::Get { prebuild_id } => {
             let prebuild = id("prebuildId", &prebuild_id)?;
             print_json(&shown(client.prebuilds_get(&prebuild).await, || {

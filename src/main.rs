@@ -534,7 +534,7 @@ enum RulingCommand {
         /// Only the rulings a turn of this session asked for; the sessionId or name tumpel session list prints.
         #[arg(long)]
         session_id: Option<String>,
-        /// Only the rulings after this `rulingId`, the last one the previous page printed.
+        /// Continue from the cursor printed by the previous page, or its last rulingId on an older server.
         #[arg(long)]
         after: Option<String>,
         /// The most rulings to print.
@@ -1484,7 +1484,7 @@ enum PrebuildCommand {
         #[arg(long)]
         repository: Option<String>,
     },
-    /// List the newest prebuild of each repository you have prebuilt, ordered by repository.
+    /// List the newest prebuild of each repository you have prebuilt.
     ListLatest,
     /// Show one prebuild.
     Get {
