@@ -1441,3 +1441,148 @@ async fn config_get_and_set_address_the_same_schedule_trigger_by_name() {
     .await;
     assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), updated);
 }
+
+#[tokio::test]
+async fn session_lifecycle_get_and_set_print_the_timers_from_tenant_api_91() {
+    let timers = json!({"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180, "updatedAt": 1});
+    let stdout = http(
+        &["session-lifecycle", "get"],
+        &[("GET /v1/session-lifecycle HTTP/1.1", &timers)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), timers);
+    let stdout = http(
+        &[
+            "session-lifecycle",
+            "set",
+            "--idle-seconds",
+            "60",
+            "--suspended-seconds",
+            "120",
+            "--stopped-seconds",
+            "180",
+        ],
+        &[(
+            r#"PUT /v1/session-lifecycle HTTP/1.1 {"idleSeconds":60,"stoppedSeconds":180,"suspendedSeconds":120}"#,
+            &timers,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), timers);
+}
+
+#[tokio::test]
+async fn session_lifecycle_get_prints_the_refusal_of_tenant_api_90_plainly() {
+    let problem = json!({"code": "NotFound", "title": "No such route",
+                         "detail": "No route for GET /v1/session-lifecycle",
+                         "fix": "Call /healthz or an operation of the tumpel contract in typespec"});
+    let response = format!(
+        "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{problem}",
+        problem.to_string().len()
+    );
+    let (endpoint, served) = support::serve(vec![response]).await;
+    let directory = tempfile::tempdir().unwrap();
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &["session-lifecycle", "get"],
+        1,
+        false,
+        "tumpel: No such route: No route for GET /v1/session-lifecycle. Call /healthz or an operation of the tumpel contract in typespec\n",
+    )
+    .await;
+    assert_eq!(stdout, "");
+    assert_eq!(served.await.unwrap(), ["GET /v1/session-lifecycle HTTP/1.1"]);
+}
+
+#[tokio::test]
+async fn session_get_prints_the_next_step_from_tenant_api_91_and_its_absence_from_tenant_api_90() {
+    let mut next = named_session();
+    next["next"] = json!({"step": "Suspend", "at": "2026-12-21T00:05:00Z"});
+    for body in [named_session(), next] {
+        let stdout = http(
+            &["session", "get", OTHER_ID],
+            &[(&format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"), &body)],
+            0,
+            false,
+            &format!("wise owl ({OTHER_ID})\n"),
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+    }
+}
+
+#[tokio::test]
+async fn session_list_prints_a_known_and_a_future_next_step_with_the_update_message() {
+    let mut known = named_session();
+    known["next"] = json!({"step": "Suspend", "at": "2026-12-21T00:05:00Z"});
+    let mut future = named_session();
+    future["sessionId"] = json!(THIRD_ID);
+    future["lastTurn"]["sessionId"] = json!(THIRD_ID);
+    future["name"] = json!("calm crow");
+    future["next"] = json!({"step": "FutureStep", "at": "2026-12-21T00:05:00Z"});
+    let body = json!([named_session(), known, future]);
+    let stdout = http(
+        &["session", "list"],
+        &[("GET /v1/sessions?limit=50 HTTP/1.1", &body)],
+        0,
+        true,
+        &format!("wise owl ({OTHER_ID})\nwise owl ({OTHER_ID})\ncalm crow ({THIRD_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn events_list_prints_a_page_from_tenant_api_90_without_the_update_message() {
+    let page = json!({"events": [{"event": "HostOffline", "eventId": 1, "tenantId": ID, "hostId": ID, "createdAt": 1}],
+                      "lastEventId": 1});
+    let stdout = http(&["events", "list"], &[("GET /v1/events HTTP/1.1", &page)], 0, false, "").await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), page);
+}
+
+#[tokio::test]
+async fn events_list_prints_step_notices_and_a_future_step_and_event_with_the_update_message() {
+    let page = json!({"events": [
+        {"event": "SessionStepScheduled", "eventId": 1, "tenantId": ID, "createdAt": 1,
+         "sessionId": ID, "step": "Archive", "dueAt": "2026-12-21T00:05:00Z"},
+        {"event": "SessionStepScheduled", "eventId": 2, "tenantId": ID, "createdAt": 1,
+         "sessionId": ID, "step": "FutureStep", "dueAt": "2026-12-21T00:05:00Z"},
+        {"event": "FutureEvent", "eventId": 3, "tenantId": ID, "createdAt": 1, "extra": true}
+    ], "lastEventId": 3});
+    let stdout = http(
+        &[
+            "events",
+            "list",
+            "--after-event-id",
+            "0",
+            "--event",
+            "SessionStepScheduled",
+        ],
+        &[(
+            "GET /v1/events?afterEventId=0&event=SessionStepScheduled HTTP/1.1",
+            &page,
+        )],
+        0,
+        true,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), page);
+}
+
+#[tokio::test]
+async fn config_plan_prints_a_session_lifecycle_change_and_a_future_resource() {
+    let stdout = http(&["config", "plan", "tenant.json"], &[(r#"POST /v1/tenant-config/plan HTTP/1.1 {"config":{"harnessPins":[],"hosts":[],"personas":[],"secretSets":[]},"expiryValues":[],"files":[],"secretValues":[]}"#, &json!({"changes": [
+            {"action": "Update", "resource": "SessionLifecycle", "name": "sessionLifecycle", "description": "Update the session lifecycle timers"},
+            {"action": "Update", "resource": "FutureResource", "name": "Later", "description": "Update Later"}
+        ]}))], 0, true, "")
+    .await;
+    assert_eq!(stdout, "Update the session lifecycle timers\nUpdate Later\n");
+}

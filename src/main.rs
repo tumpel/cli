@@ -7,6 +7,7 @@ mod connections;
 mod connectors;
 mod crews;
 mod events;
+mod lifecycle;
 mod limits;
 mod list_pages;
 mod members;
@@ -140,6 +141,11 @@ enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
+    /// Read how long a session stays idle, suspended or stopped before its next step, or set it (Owner only).
+    SessionLifecycle {
+        #[command(subcommand)]
+        command: SessionLifecycleCommand,
+    },
     /// Create, list, read, update or delete the crews: the personas a foreman hands work to, and who picks among them.
     Crew {
         #[command(subcommand)]
@@ -160,7 +166,7 @@ enum Command {
         #[command(subcommand)]
         command: TurnCommand,
     },
-    /// Wait for or follow what happens in the tenant: turns ending, sessions going idle, hosts going offline.
+    /// List, wait for or follow what happens in the tenant: turns ending, sessions going idle, hosts going offline.
     Events {
         #[command(subcommand)]
         command: EventsCommand,
@@ -388,6 +394,24 @@ enum LimitsCommand {
     },
     /// Drop the tenant's own profile, so it runs under the preset of its tier. The tier never changes.
     Reset,
+}
+
+#[derive(Subcommand)]
+enum SessionLifecycleCommand {
+    /// Print the tenant's three timers in seconds; a tenant that never set them reads 300 for each.
+    Get,
+    /// Set all three timers. A step a session already announced keeps its time.
+    Set {
+        /// Seconds an idle session waits before its box is suspended.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
+        idle_seconds: i32,
+        /// Seconds a suspended session waits before its box is stopped and its disk deleted.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
+        suspended_seconds: i32,
+        /// Seconds a stopped session waits before it is archived and its snapshots deleted.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
+        stopped_seconds: i32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -925,7 +949,7 @@ enum SessionCommand {
         #[arg(long)]
         cancel_turn: bool,
     },
-    /// Archive idle, stopped or failed sessions: discard an idle session's box, delete its snapshots, keep its transcript and refuse later sends.
+    /// Archive idle, stopped or failed sessions: discard an idle session's box, delete its snapshots and keep its transcript; a later send wakes it on a fresh box with that transcript.
     Archive {
         /// The sessionIds or names tumpel session list prints; give several to archive each of them.
         #[arg(required_unless_present_any = ["state", "last_turn_before"], conflicts_with_all = ["state", "last_turn_before"])]
@@ -1169,6 +1193,18 @@ struct CrewFields {
 
 #[derive(Subcommand)]
 enum EventsCommand {
+    /// Print one page of events that match, oldest first, with the lastEventId to pass as --after-event-id for the next page.
+    List {
+        /// Start after this eventId; leave it out to start from the oldest event.
+        #[arg(long)]
+        after_event_id: Option<i64>,
+        /// Keep events of this type, such as `SessionStepScheduled`; repeat it for several types.
+        #[arg(long)]
+        event: Vec<tumpel_api::types::TenantEventType>,
+        /// Keep events of this session, by the sessionId or name tumpel session list prints.
+        #[arg(long)]
+        session_id: Option<String>,
+    },
     /// Wait for the first event that matches, print it and exit; exit with an error when none happens in time.
     Wait {
         /// Start after this eventId, from an earlier event or wait; leave it out to wait for events from now on.
@@ -2242,6 +2278,7 @@ fn main() -> ExitCode {
             Command::Devices { command } => devices(command).await,
             Command::Host { command } => host(command).await,
             Command::Limits { command } => limits::limits(command).await,
+            Command::SessionLifecycle { command } => lifecycle::lifecycle(command).await,
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
             Command::Persona { command } => resources::personas(command).await,

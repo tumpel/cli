@@ -14,6 +14,11 @@ const RECONNECT_AFTER: Duration = Duration::from_secs(1);
 
 pub async fn events(command: EventsCommand) -> Result<()> {
     match command {
+        EventsCommand::List {
+            after_event_id,
+            event,
+            session_id,
+        } => list(after_event_id, event, session_id).await,
         EventsCommand::Wait {
             after_event_id,
             event,
@@ -54,6 +59,29 @@ fn names_session(event: &serde_json::Value, session_ids: &[EntityId]) -> bool {
 
 fn names_turn(event: &serde_json::Value, turn_id: Option<&str>) -> bool {
     turn_id.is_none_or(|turn| event.get("turnId").and_then(serde_json::Value::as_str) == Some(turn))
+}
+
+async fn list(after_event_id: Option<i64>, event: Vec<TenantEventType>, session_id: Option<String>) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let endpoint = credentials.endpoint;
+    let session = match session_id {
+        Some(session) => Some(resolve_session(&client, &endpoint, "--session-id", &session).await?),
+        None => None,
+    };
+    let types = (!event.is_empty()).then_some(event);
+    let page = shown(
+        client
+            .events_list(
+                after_event_id.map(Sequence).as_ref(),
+                types.as_ref(),
+                session.as_ref(),
+                None,
+                None,
+            )
+            .await,
+        || format!("{endpoint}/v1/events"),
+    )?;
+    print_json(&page)
 }
 
 async fn wait(
