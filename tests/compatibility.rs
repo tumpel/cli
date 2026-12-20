@@ -1504,7 +1504,7 @@ async fn session_lifecycle_get_prints_the_refusal_of_tenant_api_90_plainly() {
 #[tokio::test]
 async fn session_get_prints_the_next_step_from_tenant_api_91_and_its_absence_from_tenant_api_90() {
     let mut next = named_session();
-    next["next"] = json!({"step": "Suspend", "at": "2026-12-21T00:05:00Z"});
+    next["next"] = json!({"step": "Suspend", "dueAt": "2026-12-21T00:05:00Z"});
     for body in [named_session(), next] {
         let stdout = http(
             &["session", "get", OTHER_ID],
@@ -1521,12 +1521,12 @@ async fn session_get_prints_the_next_step_from_tenant_api_91_and_its_absence_fro
 #[tokio::test]
 async fn session_list_prints_a_known_and_a_future_next_step_with_the_update_message() {
     let mut known = named_session();
-    known["next"] = json!({"step": "Suspend", "at": "2026-12-21T00:05:00Z"});
+    known["next"] = json!({"step": "Suspend", "dueAt": "2026-12-21T00:05:00Z"});
     let mut future = named_session();
     future["sessionId"] = json!(THIRD_ID);
     future["lastTurn"]["sessionId"] = json!(THIRD_ID);
     future["name"] = json!("calm crow");
-    future["next"] = json!({"step": "FutureStep", "at": "2026-12-21T00:05:00Z"});
+    future["next"] = json!({"step": "FutureStep", "dueAt": "2026-12-21T00:05:00Z"});
     let body = json!([named_session(), known, future]);
     let stdout = http(
         &["session", "list"],

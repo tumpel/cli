@@ -403,14 +403,14 @@ enum SessionLifecycleCommand {
     /// Set all three timers. A step a session already announced keeps its time.
     Set {
         /// Seconds an idle session waits before its box is suspended.
-        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
-        idle_seconds: i32,
+        #[arg(long)]
+        idle_seconds: tumpel_api::types::LifecycleSeconds,
         /// Seconds a suspended session waits before its box is stopped and its disk deleted.
-        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
-        suspended_seconds: i32,
+        #[arg(long)]
+        suspended_seconds: tumpel_api::types::LifecycleSeconds,
         /// Seconds a stopped session waits before it is archived and its snapshots deleted.
-        #[arg(long, value_parser = clap::value_parser!(i32).range(1..))]
-        stopped_seconds: i32,
+        #[arg(long)]
+        stopped_seconds: tumpel_api::types::LifecycleSeconds,
     },
 }
 
