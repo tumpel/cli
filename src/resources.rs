@@ -113,7 +113,12 @@ async fn persona_create(
         name: parsed("--name", &fields.name)?,
         secret_set_id: entity_id(&fields.secret_set_id, "secret set")?,
         secret_set_ids: Vec::new(),
-        session_lifecycle: fields.timeouts.given(),
+        session_lifecycle: crate::LifecycleTimeouts {
+            idle_seconds: fields.idle_seconds,
+            suspended_seconds: fields.suspended_seconds,
+            stopped_seconds: fields.stopped_seconds,
+        }
+        .given(),
         tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp.then_some(true),
     })

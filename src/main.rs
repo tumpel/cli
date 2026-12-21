@@ -842,8 +842,15 @@ struct PersonaFields {
     /// Let every session of the persona reach the Tumpel MCP server, to start sessions and send turns.
     #[arg(long)]
     tumpel_mcp: bool,
-    #[command(flatten)]
-    timeouts: LifecycleTimeouts,
+    /// Seconds an idle session waits before it is suspended: its box leaves memory and its disk stays on the host.
+    #[arg(long)]
+    idle_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a suspended session waits before it is stopped: the host deletes its disk and the session keeps its latest snapshot.
+    #[arg(long)]
+    suspended_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a stopped session waits before it is archived: its snapshots are deleted and its transcript stays; a later turn wakes it on a fresh box.
+    #[arg(long)]
+    stopped_seconds: Option<crate::api::types::LifecycleSeconds>,
 }
 
 #[derive(Args)]
@@ -2495,6 +2502,14 @@ mod tests {
     fn persona_create_takes_a_file_alone() {
         assert!(parses(&["persona", "create", "--file", "f.json"]));
         assert!(!parses(&["persona", "create", "--file", "f.json", "--connector", "a"]));
+        assert!(!parses(&[
+            "persona",
+            "create",
+            "--file",
+            "f.json",
+            "--idle-seconds",
+            "30"
+        ]));
     }
 
     #[test]
