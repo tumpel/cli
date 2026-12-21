@@ -376,8 +376,10 @@ fn exclusive_unions(file: &mut syn::File, spec: &openapiv3::OpenAPI) -> Result<(
                     }
                 }
             });
+            if !excluded.is_empty() && properties.is_subset(&declared_earlier) {
+                opened.insert(payload_name.clone());
+            }
             declared_earlier.extend(properties.iter().copied());
-            opened.insert(payload_name.clone());
         }
         for attribute in &mut declared.attrs {
             without_derive(attribute, "Deserialize")?;
