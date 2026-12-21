@@ -406,6 +406,10 @@ enum SessionLifecycleCommand {
 }
 
 #[derive(Args)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "each field names its --*-seconds flag, which the persona commands also list in their argument groups"
+)]
 struct LifecycleTimeouts {
     /// Seconds an idle session waits before it is suspended: its box leaves memory and its disk stays on the host.
     #[arg(long)]
