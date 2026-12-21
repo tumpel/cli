@@ -1193,9 +1193,9 @@ struct CrewFields {
 
 #[derive(Subcommand)]
 enum EventsCommand {
-    /// Print one page of events that match, oldest first, with the lastEventId to pass as --after-event-id for the next page.
+    /// Print the events that match after a cursor, oldest first and at most 100, with the lastEventId to keep and pass as --after-event-id next time.
     List {
-        /// Start after this eventId; leave it out to start from the oldest event.
+        /// Start after this eventId: the lastEventId an earlier list printed, or the eventId of an earlier event. Leave it out to read the end of the log, an empty page whose lastEventId you keep, so the next list prints every event recorded after it.
         #[arg(long)]
         after_event_id: Option<i64>,
         /// Keep events of this type, such as `SessionStepScheduled`; repeat it for several types.
@@ -2233,7 +2233,9 @@ async fn tenant_config(command: ConfigCommand) -> Result<()> {
         ConfigCommand::Init { file } => {
             let (credentials, client) = signed_in()?;
             let live = tenant_config::live(&client).await?;
-            tenant_config::write_new(&file, &tenant_config::starter(&live, &credentials.endpoint)?)?;
+            let mut config = tenant_config::starter(&live, &credentials.endpoint)?;
+            config.session_lifecycle = lifecycle::exported(&client).await?;
+            tenant_config::write_new(&file, &config)?;
             eprintln!(
                 "wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply",
                 file.display()
