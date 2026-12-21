@@ -998,6 +998,7 @@ async fn read_collection(
             };
             serde_json::to_value(config::projected_personas(
                 rows,
+                &std::collections::HashMap::new(),
                 &sets,
                 &connectors,
                 endpoint,

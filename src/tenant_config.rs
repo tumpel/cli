@@ -9,8 +9,9 @@ use crate::api::types::{
     EffectiveHarnessVersion, EntityId, EnvironmentVariableName, HarnessPinCreate, Host, HostState, PersonaApi93,
     PersonaFile, PersonaFilePath, PersonaRead, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue,
     SecretValueSource, SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind,
-    Sha256Digest, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue,
-    SubscriptionTokenValueKind, TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
+    SessionLifecycleTimeouts, Sha256Digest, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind,
+    SubscriptionTokenValue, SubscriptionTokenValueKind, TenantConfig, TenantConfigApply, TenantConfigPlanRequest,
+    Trigger, TriggerSource,
 };
 use crate::api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 use crate::bundle;
@@ -102,6 +103,7 @@ pub fn parse(file: &Path) -> Result<TenantConfig> {
 
 pub struct Live {
     pub personas: Vec<PersonaApi93>,
+    pub persona_lifecycles: HashMap<String, SessionLifecycleTimeouts>,
     pub secret_sets: Vec<SecretSet>,
     pub pins: Vec<EffectiveHarnessVersion>,
     pub hosts: Vec<Host>,
@@ -110,15 +112,24 @@ pub struct Live {
 }
 
 pub async fn personas(client: &Client) -> Result<Vec<PersonaApi93>> {
+    Ok(persona_reads(client).await?.0)
+}
+
+pub async fn persona_reads(client: &Client) -> Result<(Vec<PersonaApi93>, HashMap<String, SessionLifecycleTimeouts>)> {
     let endpoint = format!("{}/v1/personas", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
         client.personas_list(after, None, None, None, None, None).await
     })
     .await?;
-    crate::list_pages::typed::<PersonaRead>(rows, &endpoint)?
-        .into_iter()
-        .map(|row| known_persona(row, &endpoint))
-        .collect()
+    let mut personas = Vec::new();
+    let mut lifecycles = HashMap::new();
+    for row in crate::list_pages::typed::<PersonaRead>(rows, &endpoint)? {
+        if let PersonaRead::Variant0(persona) = &row {
+            lifecycles.insert(persona.persona_id.to_string(), persona.session_lifecycle.clone());
+        }
+        personas.push(known_persona(row, &endpoint)?);
+    }
+    Ok((personas, lifecycles))
 }
 
 pub fn known_persona(read: PersonaRead, endpoint: &str) -> Result<PersonaApi93> {
@@ -221,8 +232,10 @@ pub async fn triggers(client: &Client) -> Result<Vec<Trigger>> {
 }
 
 pub async fn live(client: &Client) -> Result<Live> {
+    let (personas, persona_lifecycles) = persona_reads(client).await?;
     Ok(Live {
-        personas: personas(client).await?,
+        personas,
+        persona_lifecycles,
         secret_sets: secret_sets(client).await?,
         pins: pins(client).await?,
         hosts: hosts(client).await?,
@@ -664,6 +677,7 @@ pub(crate) fn projected_secret_sets(
 
 pub(crate) fn projected_personas(
     personas: &[PersonaApi93],
+    lifecycles: &HashMap<String, SessionLifecycleTimeouts>,
     sets: &[SecretSet],
     connectors: &[Connector],
     endpoint: &str,
@@ -735,7 +749,7 @@ pub(crate) fn projected_personas(
                 harness: persona.harness.clone(),
                 name: persona.name.clone(),
                 secret_set_names,
-                session_lifecycle: None,
+                session_lifecycle: lifecycles.get(persona.persona_id.as_str()).cloned(),
                 tumpel_mcp: Some(persona.tumpel_mcp),
             }))
         })
@@ -764,6 +778,7 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
         },
         personas: projected_personas(
             &live.personas,
+            &live.persona_lifecycles,
             &live.secret_sets,
             &live.connectors,
             endpoint,
@@ -832,6 +847,7 @@ mod tests {
                 secret_set("7d0f0b8e-0000-4000-8000-000000000003", "openrouter"),
                 secret_set("7d0f0b8e-0000-4000-8000-000000000002", "github"),
             ],
+            persona_lifecycles: std::collections::HashMap::new(),
             pins: Vec::new(),
             hosts: Vec::new(),
             connectors: Vec::new(),
@@ -1026,6 +1042,21 @@ mod tests {
         assert_eq!(values.len(), 1);
         assert_eq!(values[0].env.as_str(), EXPIRY_VARIABLE);
         assert_eq!(values[0].expires_at.to_rfc3339(), "2026-12-01T00:00:00+01:00");
+    }
+
+    #[test]
+    fn an_unknown_key_fails_validation_at_its_object() {
+        let document = json!({
+            "personas": [], "secretSets": [], "harnessPins": [], "hosts": [{"hostId": "7d0f0b8e-0000-4000-8000-000000000001", "labels": [], "colour": "red"}],
+            "sessionLifecyle": {"idleSeconds": 60},
+        });
+        let errors = schema_errors(&document).expect("the schema compiles");
+        assert_eq!(errors.len(), 2, "{errors:#?}");
+        assert!(errors.iter().any(|error| error.starts_with("/: ")), "{errors:#?}");
+        assert!(
+            errors.iter().any(|error| error.starts_with("/hosts/0: ")),
+            "{errors:#?}"
+        );
     }
 
     #[test]

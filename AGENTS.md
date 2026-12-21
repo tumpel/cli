@@ -7,7 +7,7 @@ Always follow `rules/errors.md` and `rules/coding-standards.md`.
 - When committing or opening a pull request, follow `rules/commits-and-prs.md`.
 - When writing text a user reads, docs, an issue or a PR body, follow `rules/writing.md`.
 - Decode a response the CLI only prints with `shown`, so an answer from an older control plane that lacks a newer field still prints.
-- The build generates the API client and types with progenitor from the `openapi.json` of one tumpel/protocol release, pinned by version and sha256 digest in `generate_api.rs`. Move to a newer release by changing both.
+- The build generates the API client and types with progenitor from the `openapi.json` of one tumpel/protocol release, pinned by version and sha256 digest in `build.rs`. Move to a newer release by changing both.
 
 ## Commands
 

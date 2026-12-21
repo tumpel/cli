@@ -1615,8 +1615,12 @@ async fn persona_get_prints_the_timeouts_from_tenant_api_94_and_their_absence_fr
 }
 
 #[tokio::test]
-async fn persona_create_update_and_patch_send_the_timeouts_their_flags_name_on_tenant_api_93_and_94() {
-    for persona in [persona_from_tenant_api_93(), persona_from_tenant_api_94()] {
+async fn persona_create_update_and_patch_send_the_timeouts_and_refuse_a_write_tenant_api_93_drops_them() {
+    let dropped = "tumpel: the control plane saved the persona without its timeouts because its version does not support them; ask its operator to update it, then set the timeouts again\n";
+    for (persona, code, lines) in [
+        (persona_from_tenant_api_93(), 1, dropped),
+        (persona_from_tenant_api_94(), 0, ""),
+    ] {
         let stdout = http(
             &[
                 "persona",
@@ -1634,9 +1638,9 @@ async fn persona_create_update_and_patch_send_the_timeouts_their_flags_name_on_t
                 "600",
             ],
             &[(&format!(r#"POST /v1/personas HTTP/1.1 {{"connectorIds":[],"harness":"Codex","name":"foreman","secretSetId":"{ID}","sessionLifecycle":{{"idleSeconds":30,"stoppedSeconds":600}}}}"#), &persona)],
-            0,
+            code,
             false,
-            "",
+            lines,
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
@@ -1646,9 +1650,9 @@ async fn persona_create_update_and_patch_send_the_timeouts_their_flags_name_on_t
                 (&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona),
                 (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"name":"foreman","sessionLifecycle":{{"suspendedSeconds":120}},"tumpelMcp":false}}"#), &persona),
             ],
-            0,
+            code,
             false,
-            "",
+            lines,
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
@@ -1668,9 +1672,9 @@ async fn persona_create_update_and_patch_send_the_timeouts_their_flags_name_on_t
                 &format!(r#"PATCH /v1/personas/{ID} HTTP/1.1 {{"sessionLifecycle":{{"idleSeconds":30,"stoppedSeconds":600,"suspendedSeconds":120}}}}"#),
                 &persona,
             )],
-            0,
+            code,
             false,
-            "",
+            lines,
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
@@ -1691,4 +1695,35 @@ async fn turn_get_prints_an_evicted_turn_without_the_update_message() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn config_init_writes_the_timeouts_each_persona_sets_on_tenant_api_94() {
+    let personas = json!([persona_from_tenant_api_94()]);
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}]);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("tumpel.json");
+    http(
+        &["config", "init", file.to_str().unwrap()],
+        &[
+            ("GET /v1/personas HTTP/1.1", &personas),
+            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
+            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
+            ("GET /v1/hosts HTTP/1.1", &json!([])),
+            ("GET /v1/connectors HTTP/1.1", &json!([])),
+            ("GET /v1/triggers HTTP/1.1", &json!([])),
+            (
+                "GET /v1/session-lifecycle HTTP/1.1",
+                &json!({"timeouts": {}, "resolved": {"idleSeconds": 300, "suspendedSeconds": 300, "stoppedSeconds": 300}}),
+            ),
+        ],
+        0,
+        false,
+        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+    )
+    .await;
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["sessionLifecycle"], json!({}));
+    assert_eq!(written["personas"][0]["sessionLifecycle"], json!({"idleSeconds": 30}));
 }

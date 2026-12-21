@@ -8,8 +8,7 @@ use progenitor_impl::{GenerationSettings, Generator, TypeImpl};
 use quote::quote;
 use schemars::schema::{InstanceType, SchemaObject};
 
-const PROTOCOL_VERSION: &str = "2.0.0-rc.53";
-const OPENAPI_SHA256: &str = "9ebe65132acf82bc6bf14c08c98dbf311a4ed68e181baa3f947b075e9f4996e6";
+use crate::{OPENAPI_SHA256, PROTOCOL_VERSION};
 
 pub fn generate_api(out_dir: &Path) -> Result<(), String> {
     let text = released_openapi(out_dir)?;
@@ -102,7 +101,7 @@ fn tenant_config_schema(document: &serde_json::Value) -> Result<String, String> 
     }
     let defs: serde_json::Map<String, serde_json::Value> = reached
         .into_iter()
-        .filter_map(|name| schemas.get(&name).map(|schema| (name, schema.clone())))
+        .filter_map(|name| schemas.get(&name).map(|schema| (name, closed(schema.clone()))))
         .collect();
     let schema = serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -112,6 +111,15 @@ fn tenant_config_schema(document: &serde_json::Value) -> Result<String, String> 
     serde_json::to_string(&schema)
         .map(|text| text.replace(prefix, "#/$defs/"))
         .map_err(|e| format!("serializing the TenantConfig schema: {e}"))
+}
+
+fn closed(mut schema: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = schema.as_object_mut() {
+        if object.contains_key("properties") && !object.contains_key("additionalProperties") {
+            object.insert("additionalProperties".to_string(), serde_json::Value::Bool(false));
+        }
+    }
+    schema
 }
 
 fn settings() -> GenerationSettings {
@@ -135,6 +143,7 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
         .map_err(|e| format!("progenitor rejected the released openapi.json: {e}"))?;
     tokens.extend(enum_constants(spec)?);
     let mut file: syn::File = syn::parse2(tokens).map_err(|e| format!("progenitor emitted invalid Rust: {e}"))?;
+    open_structs(&mut file)?;
     open_enums(&mut file)?;
     discriminate_enums(&mut file, spec)?;
     let types = types_module(&mut file)?;
@@ -263,6 +272,33 @@ fn display_unrecognised(implemented: &mut syn::ItemImpl) -> bool {
         .arms
         .push(syn::parse_quote!(Self::Unrecognised(ref code) => f.write_str(code)));
     true
+}
+
+fn open_structs(file: &mut syn::File) -> Result<(), String> {
+    for item in types_module(file)? {
+        let syn::Item::Struct(declared) = item else {
+            continue;
+        };
+        let mut kept = Vec::with_capacity(declared.attrs.len());
+        for attribute in declared.attrs.drain(..) {
+            if !attribute.path().is_ident("serde") {
+                kept.push(attribute);
+                continue;
+            }
+            let options = attribute
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .map_err(|e| format!("progenitor emitted a serde attribute syn cannot read: {e}"))?;
+            let options: Vec<syn::Meta> = options
+                .into_iter()
+                .filter(|option| !option.path().is_ident("deny_unknown_fields"))
+                .collect();
+            if !options.is_empty() {
+                kept.push(syn::parse_quote!(#[serde(#(#options),*)]));
+            }
+        }
+        declared.attrs = kept;
+    }
+    Ok(())
 }
 
 fn open_enum(items: &mut [syn::Item], name: &str) -> Result<(), String> {

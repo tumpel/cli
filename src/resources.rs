@@ -558,15 +558,24 @@ fn print_persona_json(value: &mut serde_json::Value) -> Result<()> {
     print_json(value)
 }
 
+fn print_persona_write(mut written: serde_json::Value, sent_timeouts: bool) -> Result<()> {
+    print_persona_json(&mut written)?;
+    if sent_timeouts && written.get("sessionLifecycle").is_none() {
+        bail!("the control plane saved the persona without its timeouts because its version does not support them; ask its operator to update it, then set the timeouts again");
+    }
+    Ok(())
+}
+
 pub async fn personas(command: PersonaCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
         PersonaCommand::Create { file, fields } => {
             let body = persona_create(&client, file, fields).await?;
-            print_persona_json(&mut shown(client.personas_create(&body).await, || {
+            let written = shown(client.personas_create(&body).await, || {
                 format!("{endpoint}/v1/personas")
-            })?)
+            })?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::List => print_persona_json(
             &mut crate::list_pages::read(&format!("{endpoint}/v1/personas"), async |after| {
@@ -593,14 +602,16 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
                 Some(file) => read_json(&file, "PersonaUpdate")?,
                 None => persona_update(&client, &url, &id, fields, persona_file, no_connectors).await?,
             };
-            print_persona_json(&mut shown(client.personas_update(&id, &body).await, || url)?)
+            let written = shown(client.personas_update(&id, &body).await, || url)?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::Patch { persona_id, fields } => {
             let id = entity_id(&persona_id, "persona")?;
-            print_persona_json(&mut shown(
-                client.personas_patch(&id, &persona_patch(fields)?).await,
-                || format!("{endpoint}/v1/personas/{persona_id}"),
-            )?)
+            let body = persona_patch(fields)?;
+            let written = shown(client.personas_patch(&id, &body).await, || {
+                format!("{endpoint}/v1/personas/{persona_id}")
+            })?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::PatchFile { persona_id, change } => {
             let id = entity_id(&persona_id, "persona")?;
