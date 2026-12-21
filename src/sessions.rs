@@ -768,7 +768,7 @@ mod tests {
     #[test]
     fn a_full_legacy_session_page_continues_after_the_last_session_updated_at_and_id() {
         let mut rows = vec![serde_json::json!({ "sessionId": "01J00000000000000000000001", "updatedAt": 9 }); 49];
-        rows.push(serde_json::json!({ "sessionId": "01J00000000000000000000002", "updatedAt": 1700000000000_u64 }));
+        rows.push(serde_json::json!({ "sessionId": "01J00000000000000000000002", "updatedAt": 1_700_000_000_000_u64 }));
         assert_eq!(rows.len(), PAGE_SESSIONS.get() as usize);
         let (_, next) =
             session_rows_and_cursor(serde_json::Value::from(rows), "https://example.test").expect("a full page");
