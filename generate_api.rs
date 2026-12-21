@@ -130,9 +130,10 @@ fn settings() -> GenerationSettings {
 }
 
 fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
-    let tokens = Generator::new(&settings())
+    let mut tokens = Generator::new(&settings())
         .generate_tokens(spec)
         .map_err(|e| format!("progenitor rejected the released openapi.json: {e}"))?;
+    tokens.extend(enum_constants(spec)?);
     let mut file: syn::File = syn::parse2(tokens).map_err(|e| format!("progenitor emitted invalid Rust: {e}"))?;
     open_enums(&mut file)?;
     discriminate_enums(&mut file, spec)?;
@@ -140,6 +141,87 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
     string_newtypes(types)?;
     unrecognised_predicates(types);
     Ok(prettyplease::unparse(&file))
+}
+
+type NamedValues = (Vec<String>, Vec<i64>);
+
+fn screaming(name: &str) -> String {
+    let mut screamed = String::new();
+    for (index, letter) in name.chars().enumerate() {
+        if index > 0 && letter.is_ascii_uppercase() {
+            screamed.push('_');
+        }
+        screamed.push(letter.to_ascii_uppercase());
+    }
+    screamed
+}
+
+fn bound_values(name: &str, schema: &openapiv3::Schema) -> Result<Option<NamedValues>, String> {
+    let Some(names) = schema.schema_data.extensions.get("x-bound-names") else {
+        return Ok(None);
+    };
+    let openapiv3::SchemaKind::Type(openapiv3::Type::Integer(integer)) = &schema.schema_kind else {
+        return Err(format!("{name} carries x-bound-names but is no integer"));
+    };
+    let names: Vec<String> = serde_json::from_value(names.clone())
+        .map_err(|e| format!("{name} x-bound-names is not a list of names: {e}"))?;
+    let (Some(minimum), Some(maximum)) = (integer.minimum, integer.maximum) else {
+        return Err(format!("{name} carries x-bound-names without both bounds"));
+    };
+    Ok(Some((names, vec![minimum, maximum])))
+}
+
+fn named_values(name: &str, schema: &openapiv3::Schema) -> Result<Option<NamedValues>, String> {
+    let Some(names) = schema.schema_data.extensions.get("x-enum-varnames") else {
+        return bound_values(name, schema);
+    };
+    let openapiv3::SchemaKind::Type(openapiv3::Type::Integer(integer)) = &schema.schema_kind else {
+        return Err(format!("{name} carries x-enum-varnames but is no integer enum"));
+    };
+    let names: Vec<String> = serde_json::from_value(names.clone())
+        .map_err(|e| format!("{name} x-enum-varnames is not a list of names: {e}"))?;
+    let values: Vec<i64> = integer
+        .enumeration
+        .iter()
+        .copied()
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("{name} lists a null enum value"))?;
+    Ok(Some((names, values)))
+}
+
+fn enum_constants(spec: &openapiv3::OpenAPI) -> Result<TokenStream, String> {
+    let mut tokens = TokenStream::new();
+    let Some(components) = &spec.components else {
+        return Ok(tokens);
+    };
+    for (name, schema) in &components.schemas {
+        let openapiv3::ReferenceOr::Item(schema) = schema else {
+            continue;
+        };
+        let Some((names, values)) = named_values(name, schema)? else {
+            continue;
+        };
+        if names.len() != values.len() {
+            return Err(format!(
+                "{name} names {} of its {} enum values",
+                names.len(),
+                values.len()
+            ));
+        }
+        let width = if values.iter().all(|value| u16::try_from(*value).is_ok()) {
+            quote!(u16)
+        } else {
+            quote!(i64)
+        };
+        let type_name = quote::format_ident!("{}", rust_name(name));
+        let constants = names.iter().zip(&values).map(|(member, value)| {
+            let constant = quote::format_ident!("{}", screaming(member));
+            let literal = proc_macro2::Literal::i64_unsuffixed(*value);
+            quote! { pub const #constant: #width = #literal; }
+        });
+        tokens.extend(quote! { impl types::#type_name { #(#constants)* } });
+    }
+    Ok(tokens)
 }
 
 fn rust_name(name: &str) -> String {

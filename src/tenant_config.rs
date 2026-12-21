@@ -123,8 +123,8 @@ pub async fn personas(client: &Client) -> Result<Vec<PersonaApi93>> {
 
 pub fn known_persona(read: PersonaRead, endpoint: &str) -> Result<PersonaApi93> {
     match read {
-        PersonaRead::PersonaApi93(persona) => Ok(persona),
-        PersonaRead::Persona(persona) => Ok(PersonaApi93 {
+        PersonaRead::Variant1(persona) => Ok(persona),
+        PersonaRead::Variant0(persona) => Ok(PersonaApi93 {
             box_disk_mib: persona.box_disk_mib,
             box_memory_mib: persona.box_memory_mib,
             box_retention: persona.box_retention,

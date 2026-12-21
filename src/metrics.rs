@@ -89,6 +89,7 @@ pub async fn metrics(command: MetricsCommand) -> Result<()> {
                         cursor.as_ref(),
                         window.filter.as_ref(),
                         &window.from,
+                        None,
                         session.as_ref(),
                         &window.to,
                     )
