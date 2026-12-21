@@ -33,7 +33,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
             print_json(
                 &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds"), async |after| {
                     client
-                        .prebuilds_list(after, None, None, None, repository_url.as_ref(), None)
+                        .prebuilds_list(after, None, None, None, repository_url.as_ref(), None, None)
                         .await
                 })
                 .await?,
@@ -41,7 +41,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
         }
         PrebuildCommand::ListLatest => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
-                client.prebuilds_list_latest(after, None, None, None, None).await
+                client.prebuilds_list_latest(after, None, None, None, None, None).await
             })
             .await?,
         ),
