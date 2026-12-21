@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -48,15 +49,17 @@ fn released_openapi(out_dir: &Path) -> Result<String, String> {
     let digest: String = ring::digest::digest(&ring::digest::SHA256, &archive)
         .as_ref()
         .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .fold(String::with_capacity(64), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        });
     if digest != OPENAPI_SHA256 {
         return Err(format!(
             "{url} has sha256 {digest}, not the pinned {OPENAPI_SHA256}; pin the digest the release lists"
         ));
     }
     let path = out_dir.join(format!("tumpel-openapi-{PROTOCOL_VERSION}.tgz"));
-    std::fs::write(&path, &archive).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    std::fs::write(&path, archive).map_err(|e| format!("writing {}: {e}", path.display()))?;
     let text = run(
         Command::new("tar").arg("-xzOf").arg(&path).arg("package/openapi.json"),
         &format!("extracting package/openapi.json from {} with tar", path.display()),
@@ -369,7 +372,7 @@ fn discriminate_enums(file: &mut syn::File, spec: &openapiv3::OpenAPI) -> Result
     };
     let types = types_module(file)?;
     let mut implementations = Vec::new();
-    for item in types.iter_mut() {
+    for item in &mut *types {
         let syn::Item::Enum(declared) = item else {
             continue;
         };
