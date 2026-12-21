@@ -1,3 +1,5 @@
+use crate::api::types::{EntityId, Sequence, TenantEventType};
+use crate::api::{types::TenantEvent, Client, ContainsUnrecognised};
 use crate::sessions::resolve_session;
 use crate::{print_json, shown, signed_in, EventsCommand};
 use anyhow::{bail, Context, Result};
@@ -6,8 +8,6 @@ use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tumpel_api::types::{EntityId, Sequence, TenantEventType};
-use tumpel_api::{types::TenantEvent, Client, ContainsUnrecognised};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RECONNECT_AFTER: Duration = Duration::from_secs(1);

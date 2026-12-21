@@ -1,15 +1,15 @@
-use crate::resources::read_json;
-use crate::sessions::{id, parsed, resolve_session};
-use crate::{answered, print_json, shown, signed_in, TriggerCommand, TriggerFields};
-use anyhow::{anyhow, Context, Result};
-use std::path::PathBuf;
-use tumpel_api::types::{
+use crate::api::types::{
     AtSchedule, AtScheduleKind, ConnectorTriggerSource, ConnectorTriggerSourceKind, CreateScheduleTriggerSource,
     CreateScheduleTriggerSourceKind, CronSchedule, CronScheduleKind, DraftTriggerTest, DraftTriggerTestKind,
     GitHubTriggerSource, Prompt, StoredTriggerTest, StoredTriggerTestKind, TriggerCondition, TriggerCreate,
     TriggerHandover, TriggerPatch, TriggerTest,
 };
-use tumpel_api::Client;
+use crate::api::Client;
+use crate::resources::read_json;
+use crate::sessions::{id, parsed, resolve_session};
+use crate::{answered, print_json, shown, signed_in, TriggerCommand, TriggerFields};
+use anyhow::{anyhow, Context, Result};
+use std::path::PathBuf;
 
 fn grouped(wheres: &[String]) -> Result<Vec<(String, Vec<String>)>> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();

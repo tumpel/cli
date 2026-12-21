@@ -7,7 +7,7 @@ Always follow `rules/errors.md` and `rules/coding-standards.md`.
 - When committing or opening a pull request, follow `rules/commits-and-prs.md`.
 - When writing text a user reads, docs, an issue or a PR body, follow `rules/writing.md`.
 - Decode a response the CLI only prints with `shown`, so an answer from an older control plane that lacks a newer field still prints.
-- Consume a tumpel/protocol release candidate from crates.io, pinned exactly as `tumpel-api = "=X.Y.Z-rc.N"`. Never use a git dependency.
+- The build generates the API client and types with progenitor from the `openapi.json` of one tumpel/protocol release, pinned by version and sha256 digest in `generate_api.rs`. Move to a newer release by changing both.
 
 ## Commands
 
@@ -17,4 +17,4 @@ Always follow `rules/errors.md` and `rules/coding-standards.md`.
 
 ## Server compatibility
 
-Route every tumpel-api result through the shared response adapter. The server can return values this CLI does not know. Never panic or show a raw decode error for an unknown enum, field shape, status or body. Print the update message and the endpoint's install command once per invocation. Keep working when the response can still be displayed; otherwise exit with code 3. The adapter checks every decoded answer, and a command fails on an unrecognised value only when it uses that value to build a write or cannot read the page.
+Route every API result through the shared response adapter. The server can return values this CLI does not know. Never panic or show a raw decode error for an unknown enum, field shape, status or body. Print the update message and the endpoint's install command once per invocation. Keep working when the response can still be displayed; otherwise exit with code 3. The adapter checks every decoded answer, and a command fails on an unrecognised value only when it uses that value to build a write or cannot read the page.

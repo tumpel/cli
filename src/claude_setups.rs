@@ -1,9 +1,9 @@
 use std::io::Read;
 
+use crate::api::types::{ClaudeSetupCodeSubmit, ClaudeSetupStart};
 use crate::sessions::id;
 use crate::{print_json, shown, signed_in, ClaudeSetupCommand};
 use anyhow::{bail, Context, Result};
-use tumpel_api::types::{ClaudeSetupCodeSubmit, ClaudeSetupStart};
 
 fn code_from_stdin() -> Result<ClaudeSetupCodeSubmit> {
     let mut text = String::new();

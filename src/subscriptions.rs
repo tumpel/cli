@@ -1,8 +1,8 @@
+use crate::api::types::{SubscriptionCreate, SubscriptionPause, SubscriptionState};
 use crate::sessions::{id, parsed, resolve_session, tags};
 use crate::{answered, print_json, shown, signed_in, SubscriptionCommand};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
-use tumpel_api::types::{SubscriptionCreate, SubscriptionPause, SubscriptionState};
 
 pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;

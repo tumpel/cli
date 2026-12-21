@@ -1,3 +1,10 @@
+use crate::api::types::{
+    ConfigFileDigest, ConfigFileWrite, ConfigPersona, InlineConfigFile, InlineConfigFileSource, InlinePersonaFile,
+    InlinePersonaFileSource, LocalFilePath, PersonaFile, PersonaFileContent, PersonaFileLimit, PersonaFileMediaType,
+    PersonaFilePath, PersonaFileSize, PersonaFileUploadRequest, PersonaFileWrite, Sha256Digest, StoredConfigFile,
+    StoredConfigFileSource, StoredPersonaFile, StoredPersonaFileSource, TenantConfig,
+};
+use crate::api::{Client, ClientInfo};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -5,13 +12,6 @@ use ring::digest::{digest as hash, SHA256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use tumpel_api::types::{
-    ConfigFileDigest, ConfigFileWrite, ConfigPersona, InlineConfigFile, InlineConfigFileSource, InlinePersonaFile,
-    InlinePersonaFileSource, LocalFilePath, PersonaFile, PersonaFileContent, PersonaFileLimit, PersonaFileMediaType,
-    PersonaFilePath, PersonaFileSize, PersonaFileUploadRequest, PersonaFileWrite, Sha256Digest, StoredConfigFile,
-    StoredConfigFileSource, StoredPersonaFile, StoredPersonaFileSource, TenantConfig,
-};
-use tumpel_api::{Client, ClientInfo};
 
 const LEGACY_FILE_MEDIA_TYPE: &str = "application/octet-stream";
 

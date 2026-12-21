@@ -1,12 +1,12 @@
+use crate::api::types::{
+    CrewArbiterPicker, CrewArbiterPickerKind, CrewCreate, CrewForemanPicker, CrewForemanPickerKind, CrewMember,
+    CrewUpdate,
+};
+use crate::api::Client;
 use crate::resources::read_json;
 use crate::sessions::{id, parsed};
 use crate::{answered, print_json, shown, signed_in, CrewCommand, CrewFields};
 use anyhow::{bail, Result};
-use tumpel_api::types::{
-    CrewArbiterPicker, CrewArbiterPickerKind, CrewCreate, CrewForemanPicker, CrewForemanPickerKind, CrewMember,
-    CrewUpdate,
-};
-use tumpel_api::Client;
 
 pub async fn crew(command: CrewCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
@@ -105,10 +105,10 @@ async fn run(client: &Client, endpoint: &str, command: CrewCommand) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::run;
+    use crate::api::Client;
     use crate::test_support::serve;
     use crate::{CrewCommand, CrewFields};
     use serde_json::{json, Value};
-    use tumpel_api::Client;
 
     const CREW_ID: &str = "00000000-0000-4000-8000-000000000001";
     const FOREMAN: &str = "00000000-0000-4000-8000-000000000002";

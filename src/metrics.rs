@@ -1,8 +1,8 @@
+use crate::api::types::{MetricBucket, MetricName, Summary};
 use crate::sessions::{parsed, resolve_session};
 use crate::{print_json, shown, signed_in, MetricWindowArgs, MetricsCommand};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
-use tumpel_api::types::{MetricBucket, MetricName, Summary};
 
 struct Window {
     from: DateTime<FixedOffset>,

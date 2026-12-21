@@ -1,3 +1,11 @@
+use crate::api::types::{
+    ApiKeyUpdate, ApiKeyUpdateKind, ConfigHost, Connector, CredentialFileUpdate, CredentialFileUpdateKind, DisplayName,
+    EntityId, Harness, HarnessPinCreate, HostLabel, HostLabelsPatch, PersonaApi93, PersonaFilePath, PersonaPatch,
+    PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretKey,
+    SecretMemberUpdate, SecretName, SecretSet, SecretSetPatch, SecretText, SecretVariableUpdate,
+    SecretVariableUpdateKind, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, Trigger, TriggerPatch,
+};
+use crate::api::{Client, ContainsUnrecognised};
 use crate::resources::read_stdin;
 use crate::sessions::parsed;
 use crate::tenant_config;
@@ -6,14 +14,6 @@ use anyhow::{anyhow, bail, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::path::PathBuf;
-use tumpel_api::types::{
-    ApiKeyUpdate, ApiKeyUpdateKind, ConfigHost, Connector, CredentialFileUpdate, CredentialFileUpdateKind, DisplayName,
-    EntityId, Harness, HarnessPinCreate, HostLabel, HostLabelsPatch, Persona, PersonaFilePath, PersonaPatch,
-    PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretKey,
-    SecretMemberUpdate, SecretName, SecretSet, SecretSetPatch, SecretText, SecretVariableUpdate,
-    SecretVariableUpdateKind, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, Trigger, TriggerPatch,
-};
-use tumpel_api::{Client, ContainsUnrecognised};
 
 #[derive(Debug, PartialEq)]
 enum PersonaField {
@@ -291,7 +291,7 @@ fn list_entry(path: &str) -> anyhow::Error {
     anyhow!("{path} is one entry of a list; set the whole list at {list}")
 }
 
-fn persona<'a>(personas: &'a [Persona], name: &str) -> Result<&'a Persona> {
+fn persona<'a>(personas: &'a [PersonaApi93], name: &str) -> Result<&'a PersonaApi93> {
     personas
         .iter()
         .find(|persona| persona.name.as_str() == name)
@@ -327,7 +327,7 @@ fn connector_id(connectors: &[Connector], name: &str, endpoint: &str) -> Result<
     bail!("the tenant has no connector named {name}; tumpel connector list prints them")
 }
 
-fn no_connectors(persona: &Persona) -> anyhow::Error {
+fn no_connectors(persona: &PersonaApi93) -> anyhow::Error {
     anyhow!(
         "a patch cannot leave persona {} without connectors; run tumpel persona update {} --no-connectors",
         *persona.name,
@@ -338,7 +338,7 @@ fn no_connectors(persona: &Persona) -> anyhow::Error {
 fn persona_set(
     lookups: (&[SecretSet], &[Connector]),
     path: &str,
-    persona: &Persona,
+    persona: &PersonaApi93,
     field: PersonaField,
     raw: &str,
     endpoint: &str,
@@ -417,7 +417,7 @@ fn persona_set(
 fn persona_delete(
     connectors: &[Connector],
     path: &str,
-    persona: &Persona,
+    persona: &PersonaApi93,
     field: PersonaField,
     endpoint: &str,
 ) -> Result<Write> {
@@ -697,7 +697,13 @@ fn host_write(host: &ConfigHost, path: &str, field: HostField, edit: Edit) -> Re
     })
 }
 
-fn trigger_write(id: EntityId, personas: &[Persona], path: &str, field: TriggerField, edit: Edit) -> Result<Write> {
+fn trigger_write(
+    id: EntityId,
+    personas: &[PersonaApi93],
+    path: &str,
+    field: TriggerField,
+    edit: Edit,
+) -> Result<Write> {
     let (field, raw) = match (field, edit) {
         (TriggerField::Whole, Edit::Delete) => return Ok(Write::DeleteTrigger(id)),
         (TriggerField::Whole, Edit::Set(_)) => return Err(container(path)),
@@ -936,7 +942,7 @@ fn selected<'a, T>(
         .ok_or_else(|| missing(path))
 }
 
-fn trigger_value(trigger: &Trigger, personas: &[Persona], include_persona: bool) -> Result<Value> {
+fn trigger_value(trigger: &Trigger, personas: &[PersonaApi93], include_persona: bool) -> Result<Value> {
     let mut value = serde_json::json!({
         "name": trigger.name,
         "model": trigger.model,
@@ -952,7 +958,7 @@ fn trigger_value(trigger: &Trigger, personas: &[Persona], include_persona: bool)
     Ok(value)
 }
 
-fn trigger_values(triggers: &[Trigger], personas: &[Persona], include_persona: bool) -> Result<Vec<Value>> {
+fn trigger_values(triggers: &[Trigger], personas: &[PersonaApi93], include_persona: bool) -> Result<Vec<Value>> {
     triggers
         .iter()
         .map(|trigger| trigger_value(trigger, personas, include_persona))
@@ -1089,8 +1095,8 @@ mod tests {
         located, member_update, persona_delete, persona_set, request, secret_set_write, segments, write_target, Change,
         Edit, MemberField, PersonaField, Request, SecretSetField, Target, Write,
     };
+    use crate::api::types::{PersonaPatch, SecretSetPatch, SecretVariableUpdate, SecretVariableUpdateKind};
     use serde_json::json;
-    use tumpel_api::types::{PersonaPatch, SecretSetPatch, SecretVariableUpdate, SecretVariableUpdateKind};
 
     #[test]
     fn a_path_addresses_an_entry_by_its_name_and_a_persona_file_by_its_whole_path() {

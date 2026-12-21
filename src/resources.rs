@@ -1,3 +1,14 @@
+use crate::api::types::{
+    ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
+    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
+    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
+    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
+    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
+    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
+    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
+    SupervisorUpdatePhase,
+};
+use crate::api::{Client, ClientInfo};
 use crate::sessions::{parsed, retention};
 use crate::tenant_config;
 use crate::{
@@ -8,17 +19,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use tumpel_api::types::{
-    ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
-    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
-    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
-    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
-    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
-    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
-    SupervisorUpdatePhase,
-};
-use tumpel_api::{Client, ClientInfo};
 
 pub fn entity_id(raw: &str, what: &str) -> Result<EntityId> {
     raw.to_string()
@@ -113,6 +113,7 @@ async fn persona_create(
         name: parsed("--name", &fields.name)?,
         secret_set_id: entity_id(&fields.secret_set_id, "secret set")?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: fields.timeouts.given(),
         tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp.then_some(true),
     })
@@ -135,8 +136,9 @@ async fn persona_update(
         max_idle_seconds,
         box_retention,
         tumpel_mcp,
+        timeouts,
     } = fields;
-    let current = answered(client.personas_get(id).await, || url.to_string())?;
+    let current = tenant_config::known_persona(answered(client.personas_get(id).await, || url.to_string())?, url)?;
     let files = if persona_file.is_empty() {
         current
             .files
@@ -182,6 +184,7 @@ async fn persona_update(
         name: name.map_or(Ok(current.name), |name| parsed("--name", &name))?,
         secret_set_id: secret_set_id.map(|raw| entity_id(&raw, "secret set")).transpose()?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: timeouts.given(),
         tool_ids: Vec::new(),
         tumpel_mcp: Some(tumpel_mcp.unwrap_or(current.tumpel_mcp)),
     })
@@ -200,6 +203,7 @@ fn persona_patch(fields: PersonaPatchFields) -> Result<PersonaPatch> {
             .map(|raw| entity_id(&raw, "secret set"))
             .transpose()?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: fields.timeouts.given(),
         tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp,
     })
@@ -737,7 +741,7 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{admissions, host_capacity, stdin_value};
-    use tumpel_api::types::HostUsage;
+    use crate::api::types::HostUsage;
 
     #[test]
     fn admissions_raise_memory_from_channel_43_and_disk_from_channel_44() {

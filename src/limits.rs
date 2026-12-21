@@ -1,7 +1,7 @@
+use crate::api::types::{TenantLimitsProfile, TenantLimitsReset, TenantLimitsSet};
 use crate::resources::read_json;
 use crate::{print_json, shown, signed_in, LimitsCommand};
 use anyhow::Result;
-use tumpel_api::types::{TenantLimitsProfile, TenantLimitsReset, TenantLimitsSet};
 
 pub async fn limits(command: LimitsCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;

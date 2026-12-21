@@ -1,9 +1,9 @@
+use crate::api::types::{CliCredentials, CliProofCredentials};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use tumpel_api::types::{CliCredentials, CliProofCredentials};
 
 const ENDPOINT_KEY: &str = "TUMPEL_ENDPOINT";
 const TOKEN_KEY: &str = "TUMPEL_TOKEN";
