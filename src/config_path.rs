@@ -978,7 +978,7 @@ async fn read_collection(
     let field = parts.get(1).map(String::as_str);
     let value = match collection {
         Collection::Personas => {
-            let rows = config::personas(client).await?;
+            let (rows, lifecycles) = config::persona_reads(client).await?;
             let rows = selected(&rows, path, name, |rows, name| {
                 rows.iter().find(|row| row.name.as_str() == name)
             })?;
@@ -998,7 +998,7 @@ async fn read_collection(
             };
             serde_json::to_value(config::projected_personas(
                 rows,
-                &std::collections::HashMap::new(),
+                &lifecycles,
                 &sets,
                 &connectors,
                 endpoint,

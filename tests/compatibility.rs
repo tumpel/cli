@@ -1727,3 +1727,46 @@ async fn config_init_writes_the_timeouts_each_persona_sets_on_tenant_api_94() {
     assert_eq!(written["sessionLifecycle"], json!({}));
     assert_eq!(written["personas"][0]["sessionLifecycle"], json!({"idleSeconds": 30}));
 }
+
+#[tokio::test]
+async fn persona_update_and_config_init_read_a_tenant_api_93_persona_with_a_field_they_do_not_know() {
+    let mut persona = persona_from_tenant_api_93();
+    persona["pinnedNote"] = json!("added later");
+    http(
+        &["persona", "update", ID, "--name", "lead"],
+        &[
+            (&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona),
+            (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"name":"lead","tumpelMcp":false}}"#), &persona),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}]);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("tumpel.json");
+    http(
+        &["config", "init", file.to_str().unwrap()],
+        &[
+            ("GET /v1/personas HTTP/1.1", &json!([persona])),
+            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
+            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
+            ("GET /v1/hosts HTTP/1.1", &json!([])),
+            ("GET /v1/connectors HTTP/1.1", &json!([])),
+            ("GET /v1/triggers HTTP/1.1", &json!([])),
+            (
+                "GET /v1/session-lifecycle HTTP/1.1",
+                &json!({"timeouts": {}, "resolved": {"idleSeconds": 300, "suspendedSeconds": 300, "stoppedSeconds": 300}}),
+            ),
+        ],
+        0,
+        false,
+        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+    )
+    .await;
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["personas"][0]["name"], json!("foreman"));
+    assert_eq!(written["personas"][0].get("sessionLifecycle"), None);
+}
