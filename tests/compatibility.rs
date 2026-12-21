@@ -143,9 +143,11 @@ async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_
                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
         "createdAt": 2, "updatedAt": 2
     });
+    let mut wire = waiting.clone();
+    wire["prebuildLayer"] = json!({"layer": "Prebuild", "prebuildId": ID, "layerDigest": "d".repeat(64)});
     let stdout = http(
         &["session", "get", ID],
-        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &waiting)],
+        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &wire)],
         0,
         false,
         &format!("{ID}\n"),

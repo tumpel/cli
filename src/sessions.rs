@@ -147,7 +147,6 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             let mut json = shown(client.sessions_get(&session).await, || {
                 format!("{endpoint}/v1/sessions/{session_id}")
             })?;
-            // The old prebuild contract is gone, but the current control plane still sends this field.
             if let Some(fields) = json.as_object_mut() {
                 fields.remove("prebuildLayer");
             }
