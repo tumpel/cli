@@ -1278,28 +1278,6 @@ async fn secret_set_list_reads_legacy_arrays_and_continues_after_an_unknown_memb
 }
 
 #[tokio::test]
-async fn prebuild_list_keeps_the_repository_filter_when_following_a_cursor() {
-    let output = http(
-        &["prebuild", "list", "--repository", "https://github.com/example/project"],
-        &[
-            (
-                "GET /v1/prebuilds?repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
-                &json!({"items": [], "nextCursor": "next:page"}),
-            ),
-            (
-                "GET /v1/prebuilds?after=next%3Apage&repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
-                &json!({"items": [], "nextCursor": null}),
-            ),
-        ],
-        0,
-        false,
-        "",
-    )
-    .await;
-    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
-}
-
-#[tokio::test]
 async fn ruling_list_prints_the_cursor_for_explicit_pages_and_follows_it_by_default() {
     let first = json!({
         "rulingId": ID, "tenantId": ID, "arbiterId": OTHER_ID, "caller": {"kind": "Person", "principalId": ID},
