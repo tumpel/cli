@@ -1,7 +1,7 @@
+use crate::api::types::MistralSignInStart;
 use crate::sessions::id;
 use crate::{print_json, shown, signed_in, MistralCommand};
 use anyhow::Result;
-use tumpel_api::types::MistralSignInStart;
 
 pub async fn mistral(command: MistralCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;

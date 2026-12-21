@@ -20,6 +20,8 @@ clap = { version = "4.6.7", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 hostname = "0.4.2"
 jsonschema = { version = "0.61.2", default-features = false }
+progenitor-client = "0.16.1"
+regress = "0.12.0"
 reqwest = { version = "0.13.4", features = ["json"] }
 ring = "0.17.14"
 semver = "1.0.28"
@@ -27,7 +29,17 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt", "macros", "time", "net", "signal"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
-tumpel-api = "=2.0.0-rc.31"
+
+[build-dependencies]
+openapiv3 = "2.2.0"
+prettyplease = "0.3.0"
+proc-macro2 = "1.0.107"
+progenitor-impl = "0.16.0"
+quote = "1.0.47"
+ring = "0.17.14"
+schemars = "0.8.22"
+serde_json = "1.0.154"
+syn = { version = "3.0.10", features = ["full"] }
 
 [dev-dependencies]
 tempfile = "3.23.0"

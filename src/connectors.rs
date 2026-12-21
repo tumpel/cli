@@ -1,11 +1,11 @@
+use crate::api::types::{
+    Connector, ConnectorUpdate, EntityId, OAuthConnectorCreate, StaticConnectorCreate, StaticConnectorTokenWrite,
+};
+use crate::api::Client;
 use crate::resources::{entity_id, read_stdin};
 use crate::sessions::parsed;
 use crate::{answered, print_json, shown, signed_in, ConnectorCommand};
 use anyhow::Result;
-use tumpel_api::types::{
-    Connector, ConnectorUpdate, EntityId, OAuthConnectorCreate, StaticConnectorCreate, StaticConnectorTokenWrite,
-};
-use tumpel_api::Client;
 
 pub async fn connector(command: ConnectorCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
@@ -110,9 +110,9 @@ async fn run(client: &Client, endpoint: &str, command: ConnectorCommand) -> Resu
 #[cfg(test)]
 mod tests {
     use super::run;
+    use crate::api::Client;
     use crate::test_support::serve;
     use crate::ConnectorCommand;
-    use tumpel_api::Client;
 
     const CONNECTOR_ID: &str = "00000000-0000-4000-8000-000000000001";
 

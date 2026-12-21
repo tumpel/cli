@@ -1,3 +1,8 @@
+use crate::api::types::{
+    BoxRetention, EntityId, Harness, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag,
+    SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
+};
+use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
     answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SessionStartArgs,
     SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
@@ -8,11 +13,6 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
-use tumpel_api::types::{
-    BoxRetention, EntityId, Harness, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag,
-    SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
-};
-use tumpel_api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
@@ -217,9 +217,9 @@ pub async fn vibe(command: VibeCommand) -> Result<()> {
     let endpoint = credentials.endpoint;
     let VibeCommand::Start(args) = command;
     let persona_id = id("--persona-id", &args.persona_id)?;
-    let persona = answered(client.personas_get(&persona_id).await, || {
-        format!("{endpoint}/v1/personas/{persona_id}")
-    })?;
+    let url = format!("{endpoint}/v1/personas/{persona_id}");
+    let persona =
+        crate::tenant_config::known_persona(answered(client.personas_get(&persona_id).await, || url.clone())?, &url)?;
     if persona.harness != Harness::MistralAgent {
         return Err(UsageError(format!(
             "persona {persona_id} runs {}, not Mistral Vibe; pass a persona that runs MistralAgent, or start it with tumpel session start",
@@ -287,7 +287,7 @@ async fn list(
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 enum SessionListReply {
-    Page(tumpel_api::types::SessionPage),
+    Page(crate::api::types::SessionPage),
     Legacy(Vec<Session>),
 }
 
@@ -332,7 +332,7 @@ async fn session_rows(
             .await
             .map_err(Error::from);
         let success = http.as_ref().is_ok_and(|http| http.status() == reqwest::StatusCode::OK);
-        let outcome: Result<ResponseValue<SessionListReply>, Error<tumpel_api::types::Problem>> = match http {
+        let outcome: Result<ResponseValue<SessionListReply>, Error<crate::api::types::Problem>> = match http {
             Ok(http) if http.status() == reqwest::StatusCode::OK => ResponseValue::from_response(http).await,
             Ok(http)
                 if matches!(
@@ -393,7 +393,7 @@ fn session_rows_and_cursor(
     ) else {
         return Err(crate::unrecognised_response(endpoint).into());
     };
-    let next: Option<tumpel_api::types::SessionPageCursor> =
+    let next: Option<crate::api::types::SessionPageCursor> =
         serde_json::from_value(cursor).map_err(|_| crate::unrecognised_response(endpoint))?;
     Ok((rows, next.map(Into::into)))
 }
@@ -741,8 +741,8 @@ fn turn_outcome(last: Turn, endpoint: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::{headed_lines, session_rows_and_cursor, spend, turn_outcome, Spent, PAGE_SESSIONS};
+    use crate::api::types::EntityId;
     use std::num::NonZeroU32;
-    use tumpel_api::types::EntityId;
 
     fn lines(count: u32) -> NonZeroU32 {
         NonZeroU32::new(count).expect("a test limit is not zero")
@@ -817,7 +817,7 @@ mod tests {
 
     #[test]
     fn a_followed_transcript_ends_with_a_completed_turn_warning_and_fails_on_a_failed_turn() {
-        let turn = |extra: serde_json::Value| -> tumpel_api::types::Turn {
+        let turn = |extra: serde_json::Value| -> crate::api::types::Turn {
             let mut read = serde_json::json!({
                 "turnId": "turn-1", "tenantId": "tenant-1", "sessionId": "session-1", "boxId": "box-1",
                 "prompt": "build", "lineCount": 1, "createdAt": 1, "updatedAt": 2,

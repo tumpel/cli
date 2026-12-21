@@ -1,13 +1,13 @@
+use crate::api::types::{
+    ArbiterChoice, ArbiterCreate, ArbiterUpdate, Prompt, RulingFollowed, RulingFollowedVerdict, RulingOutcomeWrite,
+    RulingOverruled, RulingOverruledVerdict, RulingRequest, RulingVerdict,
+};
+use crate::api::Client;
 use crate::resources::read_json;
 use crate::sessions::{id, parsed, resolve_session};
 use crate::{answered, print_json, shown, signed_in, ArbiterCommand, ArbiterFields, RulingCommand};
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
-use tumpel_api::types::{
-    ArbiterChoice, ArbiterCreate, ArbiterUpdate, Prompt, RulingFollowed, RulingFollowedVerdict, RulingOutcomeWrite,
-    RulingOverruled, RulingOverruledVerdict, RulingRequest, RulingVerdict,
-};
-use tumpel_api::Client;
 
 pub async fn arbiter(command: ArbiterCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
@@ -151,8 +151,8 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
                 None => None,
             };
             let after = after.map(|value| parsed("--after", &value)).transpose()?;
-            let limit = limit.map(tumpel_api::types::PageLimit::from);
-            let fetch = async |after: Option<&tumpel_api::types::ListCursor>| {
+            let limit = limit.map(crate::api::types::PageLimit::from);
+            let fetch = async |after: Option<&crate::api::types::ListCursor>| {
                 client
                     .rulings_list(after, arbiter.as_ref(), limit.as_ref(), None, None, session.as_ref())
                     .await
@@ -200,9 +200,9 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
 #[cfg(test)]
 mod tests {
     use super::{run_arbiter, run_ruling};
+    use crate::api::Client;
     use crate::test_support::serve;
     use crate::{ArbiterCommand, ArbiterFields, RulingCommand};
-    use tumpel_api::Client;
 
     const ARBITER_ID: &str = "00000000-0000-4000-8000-000000000001";
     const RULING_ID: &str = "00000000-0000-4000-8000-000000000002";

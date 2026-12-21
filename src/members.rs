@@ -1,7 +1,7 @@
+use crate::api::types::InvitationCreate;
 use crate::sessions::{id, parsed};
 use crate::{answered, print_json, signed_in, InvitationCommand, MemberCommand};
 use anyhow::Result;
-use tumpel_api::types::InvitationCreate;
 
 pub async fn tenants() -> Result<()> {
     let (credentials, client) = signed_in()?;

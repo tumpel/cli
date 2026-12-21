@@ -1,3 +1,14 @@
+use crate::api::types::{
+    ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
+    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
+    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
+    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
+    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
+    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
+    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
+    SupervisorUpdatePhase,
+};
+use crate::api::{Client, ClientInfo};
 use crate::sessions::{parsed, retention};
 use crate::tenant_config;
 use crate::{
@@ -8,17 +19,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use tumpel_api::types::{
-    ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
-    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
-    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
-    RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
-    SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
-    StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
-    SupervisorUpdatePhase,
-};
-use tumpel_api::{Client, ClientInfo};
 
 pub fn entity_id(raw: &str, what: &str) -> Result<EntityId> {
     raw.to_string()
@@ -113,6 +113,12 @@ async fn persona_create(
         name: parsed("--name", &fields.name)?,
         secret_set_id: entity_id(&fields.secret_set_id, "secret set")?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: crate::LifecycleTimeouts {
+            idle_seconds: fields.idle_seconds,
+            suspended_seconds: fields.suspended_seconds,
+            stopped_seconds: fields.stopped_seconds,
+        }
+        .given(),
         tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp.then_some(true),
     })
@@ -135,8 +141,9 @@ async fn persona_update(
         max_idle_seconds,
         box_retention,
         tumpel_mcp,
+        timeouts,
     } = fields;
-    let current = answered(client.personas_get(id).await, || url.to_string())?;
+    let current = tenant_config::known_persona(answered(client.personas_get(id).await, || url.to_string())?, url)?;
     let files = if persona_file.is_empty() {
         current
             .files
@@ -182,6 +189,7 @@ async fn persona_update(
         name: name.map_or(Ok(current.name), |name| parsed("--name", &name))?,
         secret_set_id: secret_set_id.map(|raw| entity_id(&raw, "secret set")).transpose()?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: timeouts.given(),
         tool_ids: Vec::new(),
         tumpel_mcp: Some(tumpel_mcp.unwrap_or(current.tumpel_mcp)),
     })
@@ -200,6 +208,7 @@ fn persona_patch(fields: PersonaPatchFields) -> Result<PersonaPatch> {
             .map(|raw| entity_id(&raw, "secret set"))
             .transpose()?,
         secret_set_ids: Vec::new(),
+        session_lifecycle: fields.timeouts.given(),
         tool_ids: Vec::new(),
         tumpel_mcp: fields.tumpel_mcp,
     })
@@ -554,15 +563,24 @@ fn print_persona_json(value: &mut serde_json::Value) -> Result<()> {
     print_json(value)
 }
 
+fn print_persona_write(mut written: serde_json::Value, sent_timeouts: bool) -> Result<()> {
+    print_persona_json(&mut written)?;
+    if sent_timeouts && written.get("sessionLifecycle").is_none() {
+        bail!("the control plane saved the persona without its timeouts because its version does not support them; ask its operator to update it, then set the timeouts again");
+    }
+    Ok(())
+}
+
 pub async fn personas(command: PersonaCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
     match command {
         PersonaCommand::Create { file, fields } => {
             let body = persona_create(&client, file, fields).await?;
-            print_persona_json(&mut shown(client.personas_create(&body).await, || {
+            let written = shown(client.personas_create(&body).await, || {
                 format!("{endpoint}/v1/personas")
-            })?)
+            })?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::List => print_persona_json(
             &mut crate::list_pages::read(&format!("{endpoint}/v1/personas"), async |after| {
@@ -589,14 +607,16 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
                 Some(file) => read_json(&file, "PersonaUpdate")?,
                 None => persona_update(&client, &url, &id, fields, persona_file, no_connectors).await?,
             };
-            print_persona_json(&mut shown(client.personas_update(&id, &body).await, || url)?)
+            let written = shown(client.personas_update(&id, &body).await, || url)?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::Patch { persona_id, fields } => {
             let id = entity_id(&persona_id, "persona")?;
-            print_persona_json(&mut shown(
-                client.personas_patch(&id, &persona_patch(fields)?).await,
-                || format!("{endpoint}/v1/personas/{persona_id}"),
-            )?)
+            let body = persona_patch(fields)?;
+            let written = shown(client.personas_patch(&id, &body).await, || {
+                format!("{endpoint}/v1/personas/{persona_id}")
+            })?;
+            print_persona_write(written, body.session_lifecycle.is_some())
         }
         PersonaCommand::PatchFile { persona_id, change } => {
             let id = entity_id(&persona_id, "persona")?;
@@ -736,8 +756,19 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{admissions, host_capacity, stdin_value};
-    use tumpel_api::types::HostUsage;
+    use super::{admissions, host_capacity, read_json, stdin_value};
+    use crate::api::types::{HostUsage, PersonaUpdate};
+
+    #[test]
+    fn a_persona_update_file_with_a_mistyped_timeout_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("persona.json");
+        let update = r#"{"name": "dev", "connectorIds": [], "files": [], "sessionLifecycle": {"idleSeconds": 30}}"#;
+        std::fs::write(&file, update).unwrap();
+        assert!(read_json::<PersonaUpdate>(&file, "PersonaUpdate").is_ok());
+        std::fs::write(&file, update.replace("idleSeconds", "idelSeconds")).unwrap();
+        assert!(read_json::<PersonaUpdate>(&file, "PersonaUpdate").is_err());
+    }
 
     #[test]
     fn admissions_raise_memory_from_channel_43_and_disk_from_channel_44() {

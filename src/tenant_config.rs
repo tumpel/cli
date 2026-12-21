@@ -1,3 +1,19 @@
+use crate::api::types::{ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind};
+use crate::api::types::{
+    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetNames,
+    ConfigPlan,
+};
+use crate::api::types::{
+    ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
+    ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
+    EffectiveHarnessVersion, EntityId, EnvironmentVariableName, HarnessPinCreate, Host, HostState, PersonaApi93,
+    PersonaFile, PersonaFilePath, PersonaRead, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue,
+    SecretValueSource, SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind,
+    SessionLifecycleTimeouts, Sha256Digest, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind,
+    SubscriptionTokenValue, SubscriptionTokenValueKind, TenantConfig, TenantConfigApply, TenantConfigPlanRequest,
+    Trigger, TriggerSource,
+};
+use crate::api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 use crate::bundle;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
@@ -5,21 +21,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::Path;
-use tumpel_api::types::{ApiKeyUpdate, ApiKeyUpdateKind, ApiKeyValue, ApiKeyValueKind, ConfigApiKey, ConfigApiKeyKind};
-use tumpel_api::types::{
-    ConfigExpiry, ConfigExpiryValue, ConfigHost, ConfigPersona, ConfigPersonaFile, ConfigPersonaWithSecretSetNames,
-    ConfigPlan,
-};
-use tumpel_api::types::{
-    ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
-    ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
-    EffectiveHarnessVersion, EntityId, EnvironmentVariableName, HarnessPinCreate, Host, HostState, Persona,
-    PersonaFile, PersonaFilePath, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource,
-    SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, Sha256Digest,
-    SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind,
-    TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
-};
-use tumpel_api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 
 fn held_digest(file: PersonaFile, endpoint: &str) -> Result<Sha256Digest> {
     Ok(match bundle::compatible_file(file, endpoint)? {
@@ -101,7 +102,8 @@ pub fn parse(file: &Path) -> Result<TenantConfig> {
 }
 
 pub struct Live {
-    pub personas: Vec<Persona>,
+    pub personas: Vec<PersonaApi93>,
+    pub persona_lifecycles: HashMap<String, SessionLifecycleTimeouts>,
     pub secret_sets: Vec<SecretSet>,
     pub pins: Vec<EffectiveHarnessVersion>,
     pub hosts: Vec<Host>,
@@ -109,13 +111,50 @@ pub struct Live {
     pub triggers: Vec<Trigger>,
 }
 
-pub async fn personas(client: &Client) -> Result<Vec<Persona>> {
+pub async fn personas(client: &Client) -> Result<Vec<PersonaApi93>> {
+    Ok(persona_reads(client).await?.0)
+}
+
+pub async fn persona_reads(client: &Client) -> Result<(Vec<PersonaApi93>, HashMap<String, SessionLifecycleTimeouts>)> {
     let endpoint = format!("{}/v1/personas", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
         client.personas_list(after, None, None, None, None, None).await
     })
     .await?;
-    crate::list_pages::typed(rows, &endpoint)
+    let mut personas = Vec::new();
+    let mut lifecycles = HashMap::new();
+    for row in crate::list_pages::typed::<PersonaRead>(rows, &endpoint)? {
+        if let PersonaRead::Variant0(persona) = &row {
+            lifecycles.insert(persona.persona_id.to_string(), persona.session_lifecycle.clone());
+        }
+        personas.push(known_persona(row, &endpoint)?);
+    }
+    Ok((personas, lifecycles))
+}
+
+pub fn known_persona(read: PersonaRead, endpoint: &str) -> Result<PersonaApi93> {
+    match read {
+        PersonaRead::Variant1(persona) => Ok(persona),
+        PersonaRead::Variant0(persona) => Ok(PersonaApi93 {
+            box_disk_mib: persona.box_disk_mib,
+            box_memory_mib: persona.box_memory_mib,
+            box_retention: persona.box_retention,
+            connector_ids: persona.connector_ids,
+            created_at: persona.created_at,
+            files: persona.files,
+            harness: persona.harness,
+            max_idle_seconds: persona.max_idle_seconds,
+            name: persona.name,
+            persona_id: persona.persona_id,
+            secret_set_id: persona.secret_set_id,
+            secret_set_ids: persona.secret_set_ids,
+            tenant_id: persona.tenant_id,
+            tool_ids: persona.tool_ids,
+            tumpel_mcp: persona.tumpel_mcp,
+            updated_at: persona.updated_at,
+        }),
+        PersonaRead::Unrecognised(_) => Err(crate::unrecognised_response(endpoint).into()),
+    }
 }
 
 pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
@@ -193,8 +232,10 @@ pub async fn triggers(client: &Client) -> Result<Vec<Trigger>> {
 }
 
 pub async fn live(client: &Client) -> Result<Live> {
+    let (personas, persona_lifecycles) = persona_reads(client).await?;
     Ok(Live {
-        personas: personas(client).await?,
+        personas,
+        persona_lifecycles,
         secret_sets: secret_sets(client).await?,
         pins: pins(client).await?,
         hosts: hosts(client).await?,
@@ -543,7 +584,7 @@ pub fn starter_path(persona: &str, path: &str) -> String {
     format!("persona-files/{folder}/{path}")
 }
 
-fn starter_triggers(personas: &[Persona], triggers: &[Trigger], endpoint: &str) -> Result<Vec<ConfigTrigger>> {
+fn starter_triggers(personas: &[PersonaApi93], triggers: &[Trigger], endpoint: &str) -> Result<Vec<ConfigTrigger>> {
     let persona_names: HashMap<&str, &DisplayName> = personas
         .iter()
         .map(|persona| (persona.persona_id.as_str(), &persona.name))
@@ -635,7 +676,8 @@ pub(crate) fn projected_secret_sets(
 }
 
 pub(crate) fn projected_personas(
-    personas: &[Persona],
+    personas: &[PersonaApi93],
+    lifecycles: &HashMap<String, SessionLifecycleTimeouts>,
     sets: &[SecretSet],
     connectors: &[Connector],
     endpoint: &str,
@@ -707,6 +749,7 @@ pub(crate) fn projected_personas(
                 harness: persona.harness.clone(),
                 name: persona.name.clone(),
                 secret_set_names,
+                session_lifecycle: lifecycles.get(persona.persona_id.as_str()).cloned(),
                 tumpel_mcp: Some(persona.tumpel_mcp),
             }))
         })
@@ -735,6 +778,7 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
         },
         personas: projected_personas(
             &live.personas,
+            &live.persona_lifecycles,
             &live.secret_sets,
             &live.connectors,
             endpoint,
@@ -744,6 +788,7 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
         secret_sets: projected_secret_sets(&live.secret_sets, endpoint, for_apply)?,
         harness_pins: projected_pins(&live.pins),
         hosts: starter_hosts(&live.hosts, endpoint)?,
+        session_lifecycle: None,
     })
 }
 
@@ -762,9 +807,9 @@ pub fn write_new(file: &Path, config: &TenantConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{expiry_values, parse, schema_errors, starter, starter_triggers, Live};
+    use crate::api::types::{ConfigExpiry, ConfigSecret};
     use serde_json::json;
     use std::path::PathBuf;
-    use tumpel_api::types::{ConfigExpiry, ConfigSecret};
 
     const EXPIRY_VARIABLE: &str = "TUMPEL_TEST_TOKEN_EXPIRES_AT";
 
@@ -802,6 +847,7 @@ mod tests {
                 secret_set("7d0f0b8e-0000-4000-8000-000000000003", "openrouter"),
                 secret_set("7d0f0b8e-0000-4000-8000-000000000002", "github"),
             ],
+            persona_lifecycles: std::collections::HashMap::new(),
             pins: Vec::new(),
             hosts: Vec::new(),
             connectors: Vec::new(),
@@ -943,7 +989,7 @@ mod tests {
         file
     }
 
-    fn expiry(config: &tumpel_api::types::TenantConfig) -> &ConfigExpiry {
+    fn expiry(config: &crate::api::types::TenantConfig) -> &ConfigExpiry {
         let ConfigSecret::SubscriptionToken(token) = &config.secret_sets[0].secrets[0] else {
             panic!("the first secret is not a subscription token");
         };
@@ -996,6 +1042,21 @@ mod tests {
         assert_eq!(values.len(), 1);
         assert_eq!(values[0].env.as_str(), EXPIRY_VARIABLE);
         assert_eq!(values[0].expires_at.to_rfc3339(), "2026-12-01T00:00:00+01:00");
+    }
+
+    #[test]
+    fn an_unknown_key_fails_validation_at_its_object() {
+        let document = json!({
+            "personas": [], "secretSets": [], "harnessPins": [], "hosts": [{"hostId": "7d0f0b8e-0000-4000-8000-000000000001", "labels": [], "colour": "red"}],
+            "sessionLifecyle": {"idleSeconds": 60},
+        });
+        let errors = schema_errors(&document).expect("the schema compiles");
+        assert_eq!(errors.len(), 2, "{errors:#?}");
+        assert!(errors.iter().any(|error| error.starts_with("/: ")), "{errors:#?}");
+        assert!(
+            errors.iter().any(|error| error.starts_with("/hosts/0: ")),
+            "{errors:#?}"
+        );
     }
 
     #[test]

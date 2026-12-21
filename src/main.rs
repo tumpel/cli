@@ -1,3 +1,4 @@
+mod api;
 mod arbiters;
 mod bundle;
 mod claude_setups;
@@ -7,6 +8,7 @@ mod connections;
 mod connectors;
 mod crews;
 mod events;
+mod lifecycle;
 mod limits;
 mod list_pages;
 mod members;
@@ -23,6 +25,12 @@ mod tenant_config;
 mod test_support;
 mod triggers;
 
+use crate::api::types::{
+    CliCredentials, CliProofCredentials, DeviceApproval, DeviceCodeRequest, DeviceTokenRequest,
+    DeviceTokenRequestGrantType, DeviceTokenTokenType, EnrolmentTokenMint, EventProblem, OAuthError, OAuthErrorCode,
+    Problem,
+};
+use crate::api::{Client, Error, ResponseValue};
 use anyhow::{bail, Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use semver::Version;
@@ -32,12 +40,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tumpel_api::types::{
-    CliCredentials, CliProofCredentials, DeviceApproval, DeviceCodeRequest, DeviceTokenRequest,
-    DeviceTokenRequestGrantType, DeviceTokenTokenType, EnrolmentTokenMint, EventProblem, OAuthError, OAuthErrorCode,
-    Problem,
-};
-use tumpel_api::{Client, Error, ResponseValue};
 
 #[derive(Parser)]
 #[command(name = "tumpel", version = env!("TUMPEL_RELEASE_VERSION"), about = "Harnesses on any hardware, driven over MCP")]
@@ -89,6 +91,11 @@ enum Command {
     Limits {
         #[command(subcommand)]
         command: LimitsCommand,
+    },
+    /// Read how long a session waits while idle, suspended or stopped before its next step, or set it (Owner only).
+    SessionLifecycle {
+        #[command(subcommand)]
+        command: SessionLifecycleCommand,
     },
     /// List the harness catalog and pin a harness to one of its versions.
     Harness {
@@ -391,6 +398,46 @@ enum LimitsCommand {
 }
 
 #[derive(Subcommand)]
+enum SessionLifecycleCommand {
+    /// Print the tenant's own timeouts in seconds and the values a persona that sets none gets.
+    Get,
+    /// Replace the tenant's timeouts; a timeout left out takes the built-in default. A session already waiting keeps its time until its next step.
+    Set(LifecycleTimeouts),
+}
+
+#[derive(Args)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "each field names its --*-seconds flag, which the persona commands also list in their argument groups"
+)]
+struct LifecycleTimeouts {
+    /// Seconds an idle session waits before it is suspended: its box leaves memory and its disk stays on the host.
+    #[arg(long)]
+    idle_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a suspended session waits before it is stopped: the host deletes its disk and the session keeps its latest snapshot.
+    #[arg(long)]
+    suspended_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a stopped session waits before it is archived: its snapshots are deleted and its transcript stays; a later turn wakes it on a fresh box.
+    #[arg(long)]
+    stopped_seconds: Option<crate::api::types::LifecycleSeconds>,
+}
+
+impl LifecycleTimeouts {
+    fn body(self) -> crate::api::types::SessionLifecycleTimeouts {
+        crate::api::types::SessionLifecycleTimeouts {
+            idle_seconds: self.idle_seconds,
+            stopped_seconds: self.stopped_seconds,
+            suspended_seconds: self.suspended_seconds,
+        }
+    }
+
+    fn given(self) -> Option<crate::api::types::SessionLifecycleTimeouts> {
+        let given = self.idle_seconds.is_some() || self.suspended_seconds.is_some() || self.stopped_seconds.is_some();
+        given.then(|| self.body())
+    }
+}
+
+#[derive(Subcommand)]
 enum HarnessCommand {
     /// List every harness and version the catalog offers.
     List,
@@ -428,13 +475,13 @@ enum PersonaCommand {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
     },
-    /// Replace a persona with a `PersonaUpdate` JSON file, or change the parts its flags name; --persona-file replaces the whole file set.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])))]
+    /// Replace a persona with a `PersonaUpdate` JSON file, or change the parts its flags name; --persona-file replaces the whole file set, and any timeout flag replaces all three timeouts, so one left out takes the tenant's value.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["file", "name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp", "idle_seconds", "suspended_seconds", "stopped_seconds"])))]
     Update {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
         /// The `PersonaUpdate` JSON file.
-        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])]
+        #[arg(long, conflicts_with_all = ["name", "secret_set_id", "persona_file", "connector", "no_connectors", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp", "idle_seconds", "suspended_seconds", "stopped_seconds"])]
         file: Option<PathBuf>,
         /// A persona file as `<path in the harness home>=<local file>`; repeat it for each file. Left out, the files stay.
         #[arg(long, value_name = "PATH=LOCAL")]
@@ -445,8 +492,8 @@ enum PersonaCommand {
         #[command(flatten)]
         fields: PersonaPatchFields,
     },
-    /// Change the persona fields its flags name; every other field and every file stays.
-    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp"])))]
+    /// Change the persona fields its flags name; every other field and every file stays. Any timeout flag replaces all three timeouts, so one left out takes the tenant's value.
+    #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["name", "secret_set_id", "connector", "box_memory_mib", "box_disk_mib", "max_idle_seconds", "box_retention", "tumpel_mcp", "idle_seconds", "suspended_seconds", "stopped_seconds"])))]
     Patch {
         /// The `personaId` that tumpel persona list prints.
         persona_id: String,
@@ -733,6 +780,8 @@ struct PersonaPatchFields {
     /// Whether every session of the persona reaches the Tumpel MCP server, to start sessions and send turns.
     #[arg(long, value_name = "true|false")]
     tumpel_mcp: Option<bool>,
+    #[command(flatten)]
+    timeouts: LifecycleTimeouts,
 }
 
 #[derive(Args)]
@@ -793,6 +842,15 @@ struct PersonaFields {
     /// Let every session of the persona reach the Tumpel MCP server, to start sessions and send turns.
     #[arg(long)]
     tumpel_mcp: bool,
+    /// Seconds an idle session waits before it is suspended: its box leaves memory and its disk stays on the host.
+    #[arg(long)]
+    idle_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a suspended session waits before it is stopped: the host deletes its disk and the session keeps its latest snapshot.
+    #[arg(long)]
+    suspended_seconds: Option<crate::api::types::LifecycleSeconds>,
+    /// Seconds a stopped session waits before it is archived: its snapshots are deleted and its transcript stays; a later turn wakes it on a fresh box.
+    #[arg(long)]
+    stopped_seconds: Option<crate::api::types::LifecycleSeconds>,
 }
 
 #[derive(Args)]
@@ -1176,7 +1234,7 @@ enum EventsCommand {
         after_event_id: Option<i64>,
         /// Keep events of this type, such as `TurnCompleted`; repeat it for several types.
         #[arg(long)]
-        event: Vec<tumpel_api::types::TenantEventType>,
+        event: Vec<crate::api::types::TenantEventType>,
         /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
         session_id: Vec<String>,
@@ -1194,7 +1252,7 @@ enum EventsCommand {
         after_event_id: Option<i64>,
         /// Keep events of this type, such as `SessionIdle`; repeat it for several types.
         #[arg(long)]
-        event: Vec<tumpel_api::types::TenantEventType>,
+        event: Vec<crate::api::types::TenantEventType>,
         /// Keep events of this session, by the sessionId or name tumpel session list prints; repeat it for several sessions.
         #[arg(long)]
         session_id: Vec<String>,
@@ -1618,7 +1676,7 @@ trait ProblemText: std::fmt::Debug {
 
 impl ProblemText for Problem {
     fn is_unrecognised(&self) -> bool {
-        matches!(self.code, tumpel_api::types::ProblemCode::Unrecognised(_))
+        matches!(self.code, crate::api::types::ProblemCode::Unrecognised(_))
     }
 
     fn text(&self) -> String {
@@ -1669,7 +1727,7 @@ fn sensitive_header(value: &str, name: &str) -> Result<reqwest::header::HeaderVa
     Ok(header)
 }
 
-fn proof_tenant_id(client_id: &str) -> Result<tumpel_api::types::EntityId> {
+fn proof_tenant_id(client_id: &str) -> Result<crate::api::types::EntityId> {
     let hex = bundle::sha256(format!("tenant:{client_id}").as_bytes());
     format!(
         "{}-{}-{}-{}-{}",
@@ -1917,7 +1975,7 @@ impl<T: Serialize, P: ProblemText> ApiResponse<T, P> {
     }
 }
 
-fn response<T: tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
+fn response<T: crate::api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
     outcome: Result<ResponseValue<T>, Error<P>>,
     call: impl FnOnce() -> String,
 ) -> Result<ApiResponse<T, P>> {
@@ -1945,14 +2003,14 @@ fn response<T: tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 
     }
 }
 
-fn answered<T: tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
+fn answered<T: crate::api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
     outcome: Result<ResponseValue<T>, Error<P>>,
     call: impl FnOnce() -> String,
 ) -> Result<T> {
     response(outcome, call)?.required()
 }
 
-fn shown<T: Serialize + tumpel_api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
+fn shown<T: Serialize + crate::api::ContainsUnrecognised, P: ProblemText + Send + Sync + 'static>(
     outcome: Result<ResponseValue<T>, Error<P>>,
     call: impl FnOnce() -> String,
 ) -> Result<serde_json::Value> {
@@ -2197,7 +2255,9 @@ async fn tenant_config(command: ConfigCommand) -> Result<()> {
         ConfigCommand::Init { file } => {
             let (credentials, client) = signed_in()?;
             let live = tenant_config::live(&client).await?;
-            tenant_config::write_new(&file, &tenant_config::starter(&live, &credentials.endpoint)?)?;
+            let mut config = tenant_config::starter(&live, &credentials.endpoint)?;
+            config.session_lifecycle = lifecycle::exported(&client).await?;
+            tenant_config::write_new(&file, &config)?;
             eprintln!(
                 "wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply",
                 file.display()
@@ -2242,6 +2302,7 @@ fn main() -> ExitCode {
             Command::Devices { command } => devices(command).await,
             Command::Host { command } => host(command).await,
             Command::Limits { command } => limits::limits(command).await,
+            Command::SessionLifecycle { command } => lifecycle::lifecycle(command).await,
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
             Command::Persona { command } => resources::personas(command).await,
@@ -2290,7 +2351,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tumpel_api::types::Whoami;
+    use crate::api::types::Whoami;
 
     #[test]
     fn every_command_parses_without_a_clashing_flag_or_group() {
@@ -2364,7 +2425,7 @@ mod tests {
     fn unknown_refusals_stop_with_the_update_instruction() {
         let outcome: Result<ResponseValue<()>, Error<Problem>> = Err(Error::ErrorResponse(ResponseValue::new(
             Problem {
-                code: tumpel_api::types::ProblemCode::Unrecognised("FutureRefusal".to_string()),
+                code: crate::api::types::ProblemCode::Unrecognised("FutureRefusal".to_string()),
                 title: "Future refusal".parse().unwrap(),
                 detail: "future detail".parse().unwrap(),
                 fix: "future fix".parse().unwrap(),
@@ -2382,7 +2443,7 @@ mod tests {
     #[test]
     fn known_refusals_keep_their_explanation() {
         let outcome: ApiResponse<(), Problem> = ApiResponse::Refusal(Problem {
-            code: tumpel_api::types::ProblemCode::GitHubAppPermissionMissing,
+            code: crate::api::types::ProblemCode::GitHubAppPermissionMissing,
             title: "Permission missing".parse().unwrap(),
             detail: "cannot read the repository".parse().unwrap(),
             fix: "grant access".parse().unwrap(),
@@ -2441,6 +2502,14 @@ mod tests {
     fn persona_create_takes_a_file_alone() {
         assert!(parses(&["persona", "create", "--file", "f.json"]));
         assert!(!parses(&["persona", "create", "--file", "f.json", "--connector", "a"]));
+        assert!(!parses(&[
+            "persona",
+            "create",
+            "--file",
+            "f.json",
+            "--idle-seconds",
+            "30"
+        ]));
     }
 
     #[test]

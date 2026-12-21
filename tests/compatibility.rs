@@ -1205,6 +1205,11 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
             ("GET /v1/hosts HTTP/1.1", &json!([])),
             ("GET /v1/connectors HTTP/1.1", &json!([])),
             ("GET /v1/triggers HTTP/1.1", &json!([])),
+            (
+                "GET /v1/session-lifecycle HTTP/1.1",
+                &json!({"timeouts": {"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180},
+                        "resolved": {"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180}}),
+            ),
         ],
         0,
         false,
@@ -1212,6 +1217,10 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
     )
     .await;
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written["sessionLifecycle"],
+        json!({"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180})
+    );
     let limits: Vec<Option<&Value>> = written["personas"]
         .as_array()
         .unwrap()
@@ -1440,4 +1449,322 @@ async fn config_get_and_set_address_the_same_schedule_trigger_by_name() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), updated);
+}
+
+#[tokio::test]
+async fn session_lifecycle_get_and_set_print_the_timeouts_from_tenant_api_94() {
+    let read = json!({"timeouts": {"idleSeconds": 60},
+                      "resolved": {"idleSeconds": 60, "suspendedSeconds": 300, "stoppedSeconds": 300}});
+    let stdout = http(
+        &["session-lifecycle", "get"],
+        &[("GET /v1/session-lifecycle HTTP/1.1", &read)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), read);
+    let set = json!({"timeouts": {"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180},
+                     "resolved": {"idleSeconds": 60, "suspendedSeconds": 120, "stoppedSeconds": 180}});
+    let stdout = http(
+        &[
+            "session-lifecycle",
+            "set",
+            "--idle-seconds",
+            "60",
+            "--suspended-seconds",
+            "120",
+            "--stopped-seconds",
+            "180",
+        ],
+        &[(
+            r#"PUT /v1/session-lifecycle HTTP/1.1 {"idleSeconds":60,"stoppedSeconds":180,"suspendedSeconds":120}"#,
+            &set,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), set);
+    let defaults = json!({"timeouts": {},
+                          "resolved": {"idleSeconds": 300, "suspendedSeconds": 300, "stoppedSeconds": 300}});
+    let stdout = http(
+        &["session-lifecycle", "set"],
+        &[("PUT /v1/session-lifecycle HTTP/1.1 {}", &defaults)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), defaults);
+}
+
+fn not_found(method: &str) -> String {
+    let problem = json!({"code": "NotFound", "title": "No such route",
+                         "detail": format!("No route for {method} /v1/session-lifecycle"),
+                         "fix": "Call /healthz or an operation of the tumpel contract in typespec"})
+    .to_string();
+    format!(
+        "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{problem}",
+        problem.len()
+    )
+}
+
+#[tokio::test]
+async fn session_lifecycle_get_and_set_print_the_refusal_of_tenant_api_93_plainly() {
+    let (endpoint, served) = support::serve(vec![not_found("GET"), not_found("PUT")]).await;
+    let directory = tempfile::tempdir().unwrap();
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &["session-lifecycle", "get"],
+        1,
+        false,
+        "tumpel: No such route: No route for GET /v1/session-lifecycle. Call /healthz or an operation of the tumpel contract in typespec\n",
+    )
+    .await;
+    assert_eq!(stdout, "");
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &["session-lifecycle", "set", "--idle-seconds", "60"],
+        1,
+        false,
+        "tumpel: No such route: No route for PUT /v1/session-lifecycle. Call /healthz or an operation of the tumpel contract in typespec\n",
+    )
+    .await;
+    assert_eq!(stdout, "");
+    assert_eq!(
+        served.await.unwrap(),
+        [
+            "GET /v1/session-lifecycle HTTP/1.1",
+            r#"PUT /v1/session-lifecycle HTTP/1.1 {"idleSeconds":60}"#
+        ]
+    );
+}
+
+#[tokio::test]
+async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93_and_reads_a_persona_with_a_field_it_does_not_know()
+{
+    let mut persona = persona_from_tenant_api_93();
+    persona["pinnedNote"] = json!("added later");
+    let personas = json!([persona]).to_string();
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}])
+            .to_string();
+    let ok = |body: &str| {
+        format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+    };
+    let (endpoint, served) = support::serve(vec![
+        ok(&personas),
+        ok(&secret_sets),
+        ok("[]"),
+        ok("[]"),
+        ok("[]"),
+        ok("[]"),
+        not_found("GET"),
+    ])
+    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("tumpel.json");
+    cli(
+        &endpoint,
+        directory.path(),
+        &["config", "init", file.to_str().unwrap()],
+        0,
+        false,
+        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+    )
+    .await;
+    assert_eq!(
+        served.await.unwrap(),
+        [
+            "GET /v1/personas HTTP/1.1",
+            "GET /v1/secret-sets HTTP/1.1",
+            "GET /v1/harnesses/pins HTTP/1.1",
+            "GET /v1/hosts HTTP/1.1",
+            "GET /v1/connectors HTTP/1.1",
+            "GET /v1/triggers HTTP/1.1",
+            "GET /v1/session-lifecycle HTTP/1.1"
+        ]
+    );
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written.get("sessionLifecycle"), None);
+    assert_eq!(written["personas"][0]["name"], json!("foreman"));
+    assert_eq!(written["personas"][0].get("sessionLifecycle"), None);
+}
+
+fn persona_from_tenant_api_93() -> Value {
+    json!({"personaId": ID, "tenantId": ID, "name": "foreman", "harness": "Codex",
+           "secretSetId": ID, "secretSetIds": [ID], "toolIds": [], "boxRetention": "Warm",
+           "connectorIds": [], "files": [], "tumpelMcp": false, "createdAt": 1, "updatedAt": 1})
+}
+
+fn persona_from_tenant_api_94() -> Value {
+    let mut persona = persona_from_tenant_api_93();
+    persona["sessionLifecycle"] = json!({"idleSeconds": 30});
+    persona["resolvedSessionLifecycle"] = json!({"idleSeconds": 30, "suspendedSeconds": 300, "stoppedSeconds": 300});
+    persona
+}
+
+#[tokio::test]
+async fn persona_get_prints_the_timeouts_from_tenant_api_94_and_their_absence_from_tenant_api_93() {
+    for persona in [persona_from_tenant_api_93(), persona_from_tenant_api_94()] {
+        let stdout = http(
+            &["persona", "get", ID],
+            &[(&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona)],
+            0,
+            false,
+            "",
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
+    }
+}
+
+#[tokio::test]
+async fn persona_create_update_and_patch_send_the_timeouts_and_refuse_a_write_tenant_api_93_drops_them() {
+    let dropped = "tumpel: the control plane saved the persona without its timeouts because its version does not support them; ask its operator to update it, then set the timeouts again\n";
+    for (persona, code, lines) in [
+        (persona_from_tenant_api_93(), 1, dropped),
+        (persona_from_tenant_api_94(), 0, ""),
+    ] {
+        let stdout = http(
+            &[
+                "persona",
+                "create",
+                "--name",
+                "foreman",
+                "--harness",
+                "Codex",
+                "--secret-set-id",
+                ID,
+                "--no-connectors",
+                "--idle-seconds",
+                "30",
+                "--stopped-seconds",
+                "600",
+            ],
+            &[(&format!(r#"POST /v1/personas HTTP/1.1 {{"connectorIds":[],"harness":"Codex","name":"foreman","secretSetId":"{ID}","sessionLifecycle":{{"idleSeconds":30,"stoppedSeconds":600}}}}"#), &persona)],
+            code,
+            false,
+            lines,
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
+        let stdout = http(
+            &["persona", "update", ID, "--suspended-seconds", "120"],
+            &[
+                (&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona),
+                (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"name":"foreman","sessionLifecycle":{{"suspendedSeconds":120}},"tumpelMcp":false}}"#), &persona),
+            ],
+            code,
+            false,
+            lines,
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
+        let stdout = http(
+            &[
+                "persona",
+                "patch",
+                ID,
+                "--idle-seconds",
+                "30",
+                "--suspended-seconds",
+                "120",
+                "--stopped-seconds",
+                "600",
+            ],
+            &[(
+                &format!(r#"PATCH /v1/personas/{ID} HTTP/1.1 {{"sessionLifecycle":{{"idleSeconds":30,"stoppedSeconds":600,"suspendedSeconds":120}}}}"#),
+                &persona,
+            )],
+            code,
+            false,
+            lines,
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
+    }
+}
+
+#[tokio::test]
+async fn turn_get_prints_an_evicted_turn_without_the_update_message() {
+    let body = json!({"state": "Failed", "reason": "Evicted", "detail": "Host edge-1 had 120 MiB of memory free",
+                      "failedAt": "2026-12-21T00:00:00Z", "turnId": ID, "sessionId": ID, "tenantId": ID,
+                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
+    let stdout = http(
+        &["turn", "get", ID],
+        &[(&format!("GET /v1/turns/{ID} HTTP/1.1"), &body)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
+}
+
+#[tokio::test]
+async fn config_init_writes_the_timeouts_each_persona_sets_on_tenant_api_94() {
+    let personas = json!([persona_from_tenant_api_94()]);
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}]);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("tumpel.json");
+    http(
+        &["config", "init", file.to_str().unwrap()],
+        &[
+            ("GET /v1/personas HTTP/1.1", &personas),
+            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
+            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
+            ("GET /v1/hosts HTTP/1.1", &json!([])),
+            ("GET /v1/connectors HTTP/1.1", &json!([])),
+            ("GET /v1/triggers HTTP/1.1", &json!([])),
+            (
+                "GET /v1/session-lifecycle HTTP/1.1",
+                &json!({"timeouts": {}, "resolved": {"idleSeconds": 300, "suspendedSeconds": 300, "stoppedSeconds": 300}}),
+            ),
+        ],
+        0,
+        false,
+        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+    )
+    .await;
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["sessionLifecycle"], json!({}));
+    assert_eq!(written["personas"][0]["sessionLifecycle"], json!({"idleSeconds": 30}));
+}
+
+#[tokio::test]
+async fn persona_update_reads_a_tenant_api_93_persona_with_a_field_it_does_not_know() {
+    let mut persona = persona_from_tenant_api_93();
+    persona["pinnedNote"] = json!("added later");
+    http(
+        &["persona", "update", ID, "--name", "lead"],
+        &[
+            (&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona),
+            (&format!(r#"PUT /v1/personas/{ID} HTTP/1.1 {{"boxRetention":"Warm","connectorIds":[],"files":[],"name":"lead","tumpelMcp":false}}"#), &persona),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn persona_get_prints_a_persona_with_an_unreadable_resolved_lifecycle_with_the_update_message() {
+    let mut persona = persona_from_tenant_api_94();
+    persona["resolvedSessionLifecycle"] = json!({"idleSeconds": "soon"});
+    let stdout = http(
+        &["persona", "get", ID],
+        &[(&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona)],
+        0,
+        true,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
 }

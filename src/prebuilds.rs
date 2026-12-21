@@ -1,11 +1,11 @@
-use crate::sessions::{id, parsed};
-use crate::{print_json, shown, signed_in, PrebuildCommand, PrebuildTemplateCommand};
-use anyhow::{Context, Result};
-use tumpel_api::types::{
+use crate::api::types::{
     PrebuildPreviewOfRepository, PrebuildPreviewOfRepositorySource, PrebuildPreviewOfSupplied,
     PrebuildPreviewOfSuppliedSource, PrebuildPreviewRequest, PrebuildStart, PrebuildTemplateId,
     PrebuildTemplatePullRequestOpen, PrebuildTemplateVersionNumber, RepositoryUrl,
 };
+use crate::sessions::{id, parsed};
+use crate::{print_json, shown, signed_in, PrebuildCommand, PrebuildTemplateCommand};
+use anyhow::{Context, Result};
 
 pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
@@ -18,7 +18,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
         } => {
             let body = PrebuildStart {
                 repository: parsed("--repository", &repository)?,
-                persona_id: id("--persona-id", &persona_id)?,
+                persona_id: Some(id("--persona-id", &persona_id)?),
                 rebuild: Some(rebuild),
             };
             print_json(&shown(client.prebuilds_start(&body).await, || {
@@ -26,14 +26,14 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
             })?)
         }
         PrebuildCommand::List { repository } => {
-            let repository_url: Option<tumpel_api::types::RepositoryUrl> = repository
+            let repository_url: Option<crate::api::types::RepositoryUrl> = repository
                 .as_deref()
                 .map(|value| parsed("--repository", value))
                 .transpose()?;
             print_json(
                 &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds"), async |after| {
                     client
-                        .prebuilds_list(after, None, None, None, repository_url.as_ref(), None)
+                        .prebuilds_list(after, None, None, None, repository_url.as_ref(), None, None)
                         .await
                 })
                 .await?,
@@ -41,7 +41,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
         }
         PrebuildCommand::ListLatest => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds/latest"), async |after| {
-                client.prebuilds_list_latest(after, None, None, None, None).await
+                client.prebuilds_list_latest(after, None, None, None, None, None).await
             })
             .await?,
         ),
@@ -68,7 +68,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
                 None => PrebuildPreviewOfRepository {
                     source: PrebuildPreviewOfRepositorySource::RepositoryFile,
                     repository,
-                    persona_id,
+                    persona_id: Some(persona_id),
                 }
                 .into(),
                 Some(path) => {
@@ -77,7 +77,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
                     PrebuildPreviewOfSupplied {
                         source: PrebuildPreviewOfSuppliedSource::Supplied,
                         repository,
-                        persona_id,
+                        persona_id: Some(persona_id),
                         devcontainer: parsed("--config", &text)?,
                     }
                     .into()

@@ -1,7 +1,7 @@
+use crate::api::types::OpenRouterAuthorizationStart;
 use crate::sessions::id;
 use crate::{print_json, shown, signed_in, OpenrouterCommand};
 use anyhow::Result;
-use tumpel_api::types::OpenRouterAuthorizationStart;
 
 pub async fn openrouter(command: OpenrouterCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
