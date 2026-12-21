@@ -375,9 +375,13 @@ fn session_rows_and_cursor(
 ) -> Result<(Vec<serde_json::Value>, Option<String>)> {
     if let serde_json::Value::Array(rows) = page {
         let next = if rows.len() == PAGE_SESSIONS.get() as usize {
-            let id: EntityId = serde_json::from_value(rows[rows.len() - 1]["sessionId"].clone())
+            let last = &rows[rows.len() - 1];
+            let id: EntityId = serde_json::from_value(last["sessionId"].clone())
                 .map_err(|_| crate::unrecognised_response(endpoint))?;
-            Some(id.to_string())
+            let updated_at = last["updatedAt"]
+                .as_u64()
+                .ok_or_else(|| crate::unrecognised_response(endpoint))?;
+            Some(format!("{updated_at}:{id}"))
         } else {
             None
         };
@@ -736,7 +740,7 @@ fn turn_outcome(last: Turn, endpoint: &str) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{headed_lines, spend, turn_outcome, Spent};
+    use super::{headed_lines, session_rows_and_cursor, spend, turn_outcome, Spent, PAGE_SESSIONS};
     use std::num::NonZeroU32;
     use tumpel_api::types::EntityId;
 
@@ -759,6 +763,16 @@ mod tests {
 
     fn turn(id: &str) -> EntityId {
         id.parse().expect("a test turn id is valid")
+    }
+
+    #[test]
+    fn a_full_legacy_session_page_continues_after_the_last_session_updated_at_and_id() {
+        let mut rows = vec![serde_json::json!({ "sessionId": "01J00000000000000000000001", "updatedAt": 9 }); 49];
+        rows.push(serde_json::json!({ "sessionId": "01J00000000000000000000002", "updatedAt": 1_700_000_000_000_u64 }));
+        assert_eq!(rows.len(), PAGE_SESSIONS.get() as usize);
+        let (_, next) =
+            session_rows_and_cursor(serde_json::Value::from(rows), "https://example.test").expect("a full page");
+        assert_eq!(next.as_deref(), Some("1700000000000:01J00000000000000000000002"));
     }
 
     #[test]

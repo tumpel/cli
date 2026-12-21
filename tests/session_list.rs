@@ -65,8 +65,8 @@ async fn session_list_pages_through_every_session_fifty_at_a_time() {
         served.await.unwrap(),
         [
             "GET /v1/sessions?limit=50 HTTP/1.1",
-            "GET /v1/sessions?after=00000000-0000-4000-8000-000000000050&limit=50 HTTP/1.1",
-            "GET /v1/sessions?after=00000000-0000-4000-8000-000000000100&limit=50 HTTP/1.1",
+            "GET /v1/sessions?after=50%3A00000000-0000-4000-8000-000000000050&limit=50 HTTP/1.1",
+            "GET /v1/sessions?after=100%3A00000000-0000-4000-8000-000000000100&limit=50 HTTP/1.1",
         ]
     );
     assert_eq!(
@@ -116,8 +116,9 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
         served.await.unwrap(),
         [
             "GET /v1/sessions?limit=50&state=Idle HTTP/1.1".to_string(),
-            "GET /v1/sessions?after=00000000-0000-4000-8000-000000000050&limit=50&state=Idle HTTP/1.1".to_string(),
-            "GET /v1/sessions?after=00000000-0000-4000-8000-000000000100&limit=50&state=Idle HTTP/1.1".to_string(),
+            "GET /v1/sessions?after=50%3A00000000-0000-4000-8000-000000000050&limit=50&state=Idle HTTP/1.1".to_string(),
+            "GET /v1/sessions?after=100%3A00000000-0000-4000-8000-000000000100&limit=50&state=Idle HTTP/1.1"
+                .to_string(),
         ]
         .into_iter()
         .chain(archives)
