@@ -117,7 +117,8 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
         [
             "GET /v1/sessions?limit=50&state=Idle HTTP/1.1".to_string(),
             "GET /v1/sessions?after=50%3A00000000-0000-4000-8000-000000000050&limit=50&state=Idle HTTP/1.1".to_string(),
-            "GET /v1/sessions?after=100%3A00000000-0000-4000-8000-000000000100&limit=50&state=Idle HTTP/1.1".to_string(),
+            "GET /v1/sessions?after=100%3A00000000-0000-4000-8000-000000000100&limit=50&state=Idle HTTP/1.1"
+                .to_string(),
         ]
         .into_iter()
         .chain(archives)
