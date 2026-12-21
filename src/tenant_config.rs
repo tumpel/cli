@@ -744,7 +744,6 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
         secret_sets: projected_secret_sets(&live.secret_sets, endpoint, for_apply)?,
         harness_pins: projected_pins(&live.pins),
         hosts: starter_hosts(&live.hosts, endpoint)?,
-        session_lifecycle: None,
     })
 }
 
