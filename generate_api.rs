@@ -143,9 +143,9 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
         .map_err(|e| format!("progenitor rejected the released openapi.json: {e}"))?;
     tokens.extend(enum_constants(spec)?);
     let mut file: syn::File = syn::parse2(tokens).map_err(|e| format!("progenitor emitted invalid Rust: {e}"))?;
-    open_structs(&mut file)?;
     open_enums(&mut file)?;
     discriminate_enums(&mut file, spec)?;
+    exclusive_unions(&mut file, spec)?;
     let types = types_module(&mut file)?;
     string_newtypes(types)?;
     unrecognised_predicates(types);
@@ -274,11 +274,14 @@ fn display_unrecognised(implemented: &mut syn::ItemImpl) -> bool {
     true
 }
 
-fn open_structs(file: &mut syn::File) -> Result<(), String> {
-    for item in types_module(file)? {
+fn open_structs(types: &mut [syn::Item], names: &BTreeSet<String>) -> Result<(), String> {
+    for item in types {
         let syn::Item::Struct(declared) = item else {
             continue;
         };
+        if !names.contains(&declared.ident.to_string()) {
+            continue;
+        }
         let mut kept = Vec::with_capacity(declared.attrs.len());
         for attribute in declared.attrs.drain(..) {
             if !attribute.path().is_ident("serde") {
@@ -298,6 +301,100 @@ fn open_structs(file: &mut syn::File) -> Result<(), String> {
         }
         declared.attrs = kept;
     }
+    Ok(())
+}
+
+fn object_properties<'a>(components: &'a openapiv3::Components, name: &syn::Ident) -> Option<BTreeSet<&'a str>> {
+    let schema = components.schemas.iter().find_map(|(component, schema)| {
+        if name != &rust_name(component) {
+            return None;
+        }
+        match schema {
+            openapiv3::ReferenceOr::Item(schema) => Some(schema),
+            openapiv3::ReferenceOr::Reference { .. } => None,
+        }
+    })?;
+    let openapiv3::SchemaKind::Type(openapiv3::Type::Object(object)) = &schema.schema_kind else {
+        return None;
+    };
+    Some(object.properties.keys().map(String::as_str).collect())
+}
+
+fn attribute_names(attribute: &syn::Attribute, path: &str, word: &str) -> bool {
+    attribute.path().is_ident(path) && quote!(#attribute).to_string().contains(word)
+}
+
+fn exclusive_unions(file: &mut syn::File, spec: &openapiv3::OpenAPI) -> Result<(), String> {
+    let Some(components) = &spec.components else {
+        return Ok(());
+    };
+    let types = types_module(file)?;
+    let mut implementations = Vec::new();
+    let mut opened = BTreeSet::new();
+    for item in &mut *types {
+        let syn::Item::Enum(declared) = item else {
+            continue;
+        };
+        let untagged = declared
+            .attrs
+            .iter()
+            .any(|attribute| attribute_names(attribute, "serde", "untagged"));
+        let decoded = declared
+            .attrs
+            .iter()
+            .any(|attribute| attribute_names(attribute, "derive", "Deserialize"));
+        if !untagged || !decoded {
+            continue;
+        }
+        let members: Option<Vec<_>> = declared
+            .variants
+            .iter()
+            .filter(|variant| variant.ident != "Unrecognised")
+            .map(|variant| {
+                let (member, payload, payload_name) = variant_payload(variant)?;
+                Some((
+                    member.clone(),
+                    payload.clone(),
+                    payload_name.to_string(),
+                    object_properties(components, payload_name)?,
+                ))
+            })
+            .collect();
+        let Some(members) = members.filter(|members| !members.is_empty()) else {
+            continue;
+        };
+        let name = declared.ident.clone();
+        let mut declared_earlier: BTreeSet<&str> = BTreeSet::new();
+        let mut attempts = Vec::new();
+        for (member, payload, payload_name, properties) in &members {
+            let excluded: Vec<&str> = declared_earlier.difference(properties).copied().collect();
+            attempts.push(quote! {
+                let excluded: &[&str] = &[#(#excluded),*];
+                if !excluded.iter().any(|key| value.get(*key).is_some()) {
+                    if let Ok(parsed) = ::serde_json::from_value::<#payload>(value.clone()) {
+                        return Ok(Self::#member(parsed));
+                    }
+                }
+            });
+            declared_earlier.extend(properties.iter().copied());
+            opened.insert(payload_name.clone());
+        }
+        for attribute in &mut declared.attrs {
+            without_derive(attribute, "Deserialize")?;
+        }
+        implementations.push(syn::parse_quote! {
+            impl<'de> ::serde::Deserialize<'de> for #name {
+                fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+                where D: ::serde::Deserializer<'de> {
+                    let value = <::serde_json::Value as ::serde::Deserialize>::deserialize(deserializer)?;
+                    #(#attempts)*
+                    Ok(Self::Unrecognised(value))
+                }
+            }
+        });
+    }
+    open_structs(types, &opened)?;
+    types.extend(implementations);
     Ok(())
 }
 

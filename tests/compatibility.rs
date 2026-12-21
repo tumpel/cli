@@ -1545,13 +1545,20 @@ async fn session_lifecycle_get_and_set_print_the_refusal_of_tenant_api_93_plainl
 }
 
 #[tokio::test]
-async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93() {
+async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93_and_reads_a_persona_with_a_field_it_does_not_know()
+{
+    let mut persona = persona_from_tenant_api_93();
+    persona["pinnedNote"] = json!("added later");
+    let personas = json!([persona]).to_string();
+    let secret_sets =
+        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}])
+            .to_string();
     let ok = |body: &str| {
         format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
     };
     let (endpoint, served) = support::serve(vec![
-        ok("[]"),
-        ok("[]"),
+        ok(&personas),
+        ok(&secret_sets),
         ok("[]"),
         ok("[]"),
         ok("[]"),
@@ -1584,6 +1591,8 @@ async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93() {
     );
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(written.get("sessionLifecycle"), None);
+    assert_eq!(written["personas"][0]["name"], json!("foreman"));
+    assert_eq!(written["personas"][0].get("sessionLifecycle"), None);
 }
 
 fn persona_from_tenant_api_93() -> Value {
@@ -1729,7 +1738,7 @@ async fn config_init_writes_the_timeouts_each_persona_sets_on_tenant_api_94() {
 }
 
 #[tokio::test]
-async fn persona_update_and_config_init_read_a_tenant_api_93_persona_with_a_field_they_do_not_know() {
+async fn persona_update_reads_a_tenant_api_93_persona_with_a_field_it_does_not_know() {
     let mut persona = persona_from_tenant_api_93();
     persona["pinnedNote"] = json!("added later");
     http(
@@ -1743,30 +1752,19 @@ async fn persona_update_and_config_init_read_a_tenant_api_93_persona_with_a_fiel
         "",
     )
     .await;
-    let secret_sets =
-        json!([{"secretSetId": ID, "tenantId": ID, "name": "github", "keys": [], "createdAt": 1, "updatedAt": 1}]);
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("tumpel.json");
-    http(
-        &["config", "init", file.to_str().unwrap()],
-        &[
-            ("GET /v1/personas HTTP/1.1", &json!([persona])),
-            ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
-            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
-            ("GET /v1/hosts HTTP/1.1", &json!([])),
-            ("GET /v1/connectors HTTP/1.1", &json!([])),
-            ("GET /v1/triggers HTTP/1.1", &json!([])),
-            (
-                "GET /v1/session-lifecycle HTTP/1.1",
-                &json!({"timeouts": {}, "resolved": {"idleSeconds": 300, "suspendedSeconds": 300, "stoppedSeconds": 300}}),
-            ),
-        ],
+}
+
+#[tokio::test]
+async fn persona_get_prints_a_persona_with_an_unreadable_resolved_lifecycle_with_the_update_message() {
+    let mut persona = persona_from_tenant_api_94();
+    persona["resolvedSessionLifecycle"] = json!({"idleSeconds": "soon"});
+    let stdout = http(
+        &["persona", "get", ID],
+        &[(&format!("GET /v1/personas/{ID} HTTP/1.1"), &persona)],
         0,
-        false,
-        &format!("wrote {}; export the environment variables its secret sets name, and put each persona file's bytes at the from path it names, before tumpel config apply\n", file.display()),
+        true,
+        "",
     )
     .await;
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(written["personas"][0]["name"], json!("foreman"));
-    assert_eq!(written["personas"][0].get("sessionLifecycle"), None);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
 }

@@ -756,8 +756,19 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{admissions, host_capacity, stdin_value};
-    use crate::api::types::HostUsage;
+    use super::{admissions, host_capacity, read_json, stdin_value};
+    use crate::api::types::{HostUsage, PersonaUpdate};
+
+    #[test]
+    fn a_persona_update_file_with_a_mistyped_timeout_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("persona.json");
+        let update = r#"{"name": "dev", "connectorIds": [], "files": [], "sessionLifecycle": {"idleSeconds": 30}}"#;
+        std::fs::write(&file, update).unwrap();
+        assert!(read_json::<PersonaUpdate>(&file, "PersonaUpdate").is_ok());
+        std::fs::write(&file, update.replace("idleSeconds", "idelSeconds")).unwrap();
+        assert!(read_json::<PersonaUpdate>(&file, "PersonaUpdate").is_err());
+    }
 
     #[test]
     fn admissions_raise_memory_from_channel_43_and_disk_from_channel_44() {
