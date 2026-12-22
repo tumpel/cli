@@ -143,7 +143,7 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
             print_json(
                 &crate::list_pages::read(&format!("{endpoint}/v1/prebuilds"), async |after| {
                     client
-                        .prebuilds_list(after, None, None, repository.as_ref(), None, state.as_ref())
+                        .prebuilds_list(after, None, None, repository.as_ref(), None, state.clone())
                         .await
                 })
                 .await?,

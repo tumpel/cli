@@ -1749,7 +1749,7 @@ async fn persona_get_prints_a_persona_with_an_unreadable_resolved_lifecycle_with
 
 const REPOSITORY: &str = "https%3A%2F%2Fgithub.com%2Fexample%2Fproject";
 
-fn prebuild_configuration(status: Value) -> Value {
+fn prebuild_configuration(status: &Value) -> Value {
     json!({
         "prebuildConfigurationId": ID, "repository": "https://github.com/example/project", "branch": "main",
         "secretSetIds": [OTHER_ID], "automaticBuilds": true, "rebuildOnBaseImageChange": false,
@@ -1759,12 +1759,12 @@ fn prebuild_configuration(status: Value) -> Value {
 
 #[tokio::test]
 async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_task_6_schema() {
-    let pending = prebuild_configuration(json!({"state": "Pending", "prebuildId": null}));
-    let failing = prebuild_configuration(json!({
+    let pending = prebuild_configuration(&json!({"state": "Pending", "prebuildId": null}));
+    let failing = prebuild_configuration(&json!({
         "state": "Failing", "reason": "BuildFailed", "detail": "npm ci exited with code 1",
         "failedKey": {"inputDigest": "a".repeat(64), "guestImageDigest": "b".repeat(64)}, "failedBuilds": 2
     }));
-    let active = prebuild_configuration(json!({"state": "Active", "prebuildId": THIRD_ID}));
+    let active = prebuild_configuration(&json!({"state": "Active", "prebuildId": THIRD_ID}));
     let stdout = http(
         &[
             "prebuild-configuration",
