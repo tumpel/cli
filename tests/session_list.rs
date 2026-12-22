@@ -118,7 +118,7 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     let archives = sessions.chunks(50).map(|chunk| {
         let ids = chunk.iter().map(|session| &session["sessionId"]).collect::<Vec<_>>();
         format!(
-            r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"sessionIds":{},"edit":{{"kind":"Archive"}}}}"#,
+            r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"edit":{{"kind":"Archive"}},"sessionIds":{}}}"#,
             json!(ids)
         )
     });
