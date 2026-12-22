@@ -173,7 +173,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             let refused = result
                 .results
                 .iter()
-                .filter(|row| matches!(row, BulkOutcome::BulkSessionEditRefused(_)))
+                .filter(|row| matches!(row, BulkOutcome::EditRefused(_)))
                 .count();
             if refused > 0 {
                 bail!(
@@ -595,7 +595,7 @@ async fn archive(
         for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
             let body = BulkSessionEdit {
                 session_ids: chunk.to_vec(),
-                edit: BulkSessionEditEdit::BulkSessionArchive(BulkSessionArchive {
+                edit: BulkSessionEditEdit::Archive(BulkSessionArchive {
                     kind: BulkSessionArchiveKind::Archive,
                 }),
             };
@@ -604,10 +604,10 @@ async fn archive(
             })?;
             for outcome in result.results {
                 match outcome {
-                    BulkOutcome::BulkSessionEdited(item) => {
+                    BulkOutcome::Edited(item) => {
                         archived.insert(item.session_id.to_string(), item.session);
                     }
-                    BulkOutcome::BulkSessionEditRefused(item) => {
+                    BulkOutcome::EditRefused(item) => {
                         refused.push(format!("session {}: {}", *item.session_id, problem_text(&item.problem)));
                     }
                     BulkOutcome::Unrecognised(_) => unrecognised = true,
