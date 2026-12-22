@@ -945,10 +945,12 @@ fn selected<'a, T>(
 fn trigger_value(trigger: &Trigger, personas: &[PersonaApi93], include_persona: bool) -> Result<Value> {
     let mut value = serde_json::json!({
         "name": trigger.name,
-        "model": trigger.model,
         "prompt": trigger.prompt,
         "source": trigger.source,
     });
+    if let Some(model) = &trigger.model {
+        value["model"] = serde_json::to_value(model)?;
+    }
     if include_persona {
         let persona = personas.iter().find(|persona| persona.persona_id == trigger.persona_id).ok_or_else(|| {
             anyhow!("trigger {} names persona {}, which tumpel persona list does not show; point it at a persona with tumpel trigger update", *trigger.name, *trigger.persona_id)

@@ -119,6 +119,60 @@ async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_sessi
 }
 
 #[tokio::test]
+async fn a_session_crew_trigger_and_refused_start_that_name_no_model_print_without_the_update_message() {
+    let mut session = named_session();
+    session.as_object_mut().unwrap().remove("model");
+    let crew = json!({
+        "crewId": ID, "tenantId": ID, "name": "web", "foremanPersonaId": ID,
+        "members": [{"personaId": ID, "description": "Docs"}],
+        "picker": {"kind": "Foreman"}, "createdAt": 1, "updatedAt": 1
+    });
+    let trigger = json!({
+        "triggerId": ID, "tenantId": ID, "principalId": ID, "personaId": ID, "name": "review",
+        "prompt": "Review {{sha}}", "source": {"kind": "GitHub", "event": "push", "conditions": []},
+        "createdAt": 1, "updatedAt": 1
+    });
+    let refused = json!({
+        "event": "StartRefused", "eventId": 1, "tenantId": ID, "createdAt": 1, "operation": "Start",
+        "refusal": {"code": "NoHostAvailable", "detail": "No host is online"}, "personaId": ID,
+        "caller": {"kind": "Person", "principalId": ID}, "crewTags": []
+    });
+    for (args, request, answer, printed, lines) in [
+        (
+            vec!["session", "get", OTHER_ID],
+            format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"),
+            &session,
+            &session,
+            format!("wise owl ({OTHER_ID})\n"),
+        ),
+        (
+            vec!["crew", "get", ID],
+            format!("GET /v1/crews/{ID} HTTP/1.1"),
+            &crew,
+            &crew,
+            String::new(),
+        ),
+        (
+            vec!["trigger", "get", ID],
+            format!("GET /v1/triggers/{ID} HTTP/1.1"),
+            &trigger,
+            &trigger,
+            String::new(),
+        ),
+        (
+            vec!["events", "wait", "--timeout-seconds", "2"],
+            "GET /v1/events HTTP/1.1".to_string(),
+            &json!({"events": [refused], "lastEventId": 1}),
+            &refused,
+            String::new(),
+        ),
+    ] {
+        let stdout = http(&args, &[(&request, answer)], 0, false, &lines).await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), *printed);
+    }
+}
+
+#[tokio::test]
 async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_an_update_message() {
     let waiting = json!({
         "state": "Queued", "sessionId": ID, "tenantId": ID, "principalId": ID,

@@ -133,7 +133,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             let body = SessionStartFromIssue {
                 box_retention: retention(box_retention.as_deref())?,
                 issue_number: parsed("--issue-number", &issue_number)?,
-                model: parsed("--model", &model)?,
+                model: model.map(|value| parsed("--model", &value)).transpose()?,
                 persona_id: id("--persona-id", &persona_id)?,
                 owner: parsed("--owner", &owner)?,
                 name: parsed("--name", &name)?,
@@ -235,7 +235,11 @@ pub async fn vibe(command: VibeCommand) -> Result<()> {
 async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Result<()> {
     let body = SessionStart {
         box_retention: retention(args.box_retention.as_deref())?,
-        model: parsed("--model", &args.model)?,
+        model: args
+            .model
+            .as_deref()
+            .map(|value| parsed("--model", value))
+            .transpose()?,
         persona_id: id("--persona-id", &args.persona_id)?,
         prompt: parsed("--prompt", &args.prompt)?,
         repository: parsed("--repository", &args.repository)?,
