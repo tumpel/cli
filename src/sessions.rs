@@ -135,6 +135,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 box_retention: retention(box_retention.as_deref())?,
                 issue_number: parsed("--issue-number", &issue_number)?,
                 model: parsed("--model", &model)?,
+                no_prebuild: None,
                 persona_id: id("--persona-id", &persona_id)?,
                 owner: parsed("--owner", &owner)?,
                 name: parsed("--name", &name)?,
@@ -246,6 +247,7 @@ async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Resu
     let body = SessionStart {
         box_retention: retention(args.box_retention.as_deref())?,
         model: parsed("--model", &args.model)?,
+        no_prebuild: None,
         persona_id: id("--persona-id", &args.persona_id)?,
         prompt: parsed("--prompt", &args.prompt)?,
         repository: parsed("--repository", &args.repository)?,
