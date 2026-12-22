@@ -12,11 +12,10 @@ use crate::{OPENAPI_SHA256, PROTOCOL_VERSION};
 
 pub fn generate_api(out_dir: &Path) -> Result<(), String> {
     let text = released_openapi(out_dir)?;
-    let mut spec: openapiv3::OpenAPI = serde_json::from_str(&text)
+    let spec: openapiv3::OpenAPI = serde_json::from_str(&text)
         .map_err(|e| format!("the openapi.json of tumpel/protocol v{PROTOCOL_VERSION} is not OpenAPI 3.0: {e}"))?;
     let document: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| format!("the openapi.json of tumpel/protocol v{PROTOCOL_VERSION} is not JSON: {e}"))?;
-    send_an_empty_pin_list(&mut spec)?;
     write(&out_dir.join("api.rs"), &generated(&spec)?)?;
     write(&out_dir.join("TenantConfig.json"), &tenant_config_schema(&document)?)
 }
@@ -123,22 +122,6 @@ fn closed(mut schema: serde_json::Value) -> serde_json::Value {
     schema
 }
 
-fn send_an_empty_pin_list(spec: &mut openapiv3::OpenAPI) -> Result<(), String> {
-    let config = spec
-        .components
-        .as_mut()
-        .and_then(|components| components.schemas.get_mut("TenantConfig"));
-    if let Some(openapiv3::ReferenceOr::Item(config)) = config {
-        if let openapiv3::SchemaKind::Type(openapiv3::Type::Object(object)) = &mut config.schema_kind {
-            if let Some(openapiv3::ReferenceOr::Item(pins)) = object.properties.get_mut("harnessPins") {
-                pins.schema_data.nullable = true;
-                return Ok(());
-            }
-        }
-    }
-    Err("the released openapi.json holds no harnessPins list in TenantConfig".to_string())
-}
-
 fn settings() -> GenerationSettings {
     let mut settings = GenerationSettings::default();
     settings.with_conversion(
@@ -164,6 +147,7 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
     discriminate_enums(&mut file, spec)?;
     exclusive_unions(&mut file, spec)?;
     let types = types_module(&mut file)?;
+    keep_empty_lists(types, "TenantConfig")?;
     string_newtypes(types)?;
     unrecognised_predicates(types);
     Ok(prettyplease::unparse(&file))
@@ -317,6 +301,38 @@ fn open_structs(types: &mut [syn::Item], names: &BTreeSet<String>) -> Result<(),
             }
         }
         declared.attrs = kept;
+    }
+    Ok(())
+}
+
+fn keep_empty_lists(types: &mut [syn::Item], name: &str) -> Result<(), String> {
+    for item in types {
+        let syn::Item::Struct(declared) = item else {
+            continue;
+        };
+        if declared.ident != name {
+            continue;
+        }
+        for field in &mut declared.fields {
+            let Some(attribute) = field
+                .attrs
+                .iter_mut()
+                .find(|attribute| attribute_names(attribute, "serde", "Vec::is_empty"))
+            else {
+                continue;
+            };
+            let mut options = attribute
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .map_err(|e| format!("progenitor emitted a serde attribute syn cannot read: {e}"))?;
+            for option in &mut options {
+                if option.path().is_ident("skip_serializing_if") {
+                    *option = syn::parse_quote!(skip_serializing_if = "::std::option::Option::is_none");
+                }
+            }
+            *attribute = syn::parse_quote!(#[serde(#options)]);
+            let list = &field.ty;
+            field.ty = syn::parse_quote!(::std::option::Option<#list>);
+        }
     }
     Ok(())
 }

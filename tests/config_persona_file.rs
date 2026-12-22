@@ -16,6 +16,7 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
         "secretSets": [{"name": "prod", "secrets": []}],
         "harnessPins": [],
         "hosts": [],
+        "triggers": [],
     });
     let plan = json!({"changes": [{"action": "Create", "resource": "Persona", "name": "reviewer",
                                    "description": "create persona reviewer"}]})
