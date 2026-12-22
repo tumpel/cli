@@ -51,6 +51,26 @@ tumpel session get "wise owl"
 tumpel turn send "Wise Owl" --prompt "Run the tests"
 ```
 
+## Prebuilds
+
+A prebuild installs a repository's dependencies ahead of its sessions. Onboard a repository once. Tumpel then builds the branch, and with `--automatic-builds` it builds again after each push that changes the cache key files:
+
+```sh
+tumpel prebuild preview --repository https://github.com/acme/app --branch main
+tumpel prebuild-configuration create --repository https://github.com/acme/app --branch main --automatic-builds
+```
+
+When the branch holds no devcontainer.json, pick a template and open a pull request that adds it:
+
+```sh
+tumpel prebuild-template list
+tumpel prebuild-template open-pull-request --repository https://github.com/acme/app --template npm --version 1 --branch main
+```
+
+An Owner sets a configuration Inactive to pause it, or Active to build now, with `tumpel prebuild-configuration set-status`.
+
+While a configuration fails, a new session of its repository is refused with the reason and the fix. Pass `--no-prebuild` to `tumpel session start` or `tumpel session start-from-issue` to start it on the plain base image. `tumpel session get` shows whether the session's box booted a prebuild: `Hit` when the install was skipped, `Miss` when it ran on top, and `None` with the reason when there was no prebuild.
+
 ## Mistral Vibe
 
 A persona on the `MistralAgent` harness runs Mistral Vibe. Its secret set must hold `MISTRAL_API_KEY`.

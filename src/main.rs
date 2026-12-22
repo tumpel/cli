@@ -15,6 +15,7 @@ mod members;
 mod metrics;
 mod mistral;
 mod openrouter;
+mod prebuilds;
 mod resources;
 mod sessions;
 mod subscriptions;
@@ -195,6 +196,26 @@ enum Command {
     Connection {
         #[command(subcommand)]
         command: ConnectionCommand,
+    },
+    /// Onboard a repository for prebuilds, read its configuration, change it, pause or rebuild it, or offboard it.
+    PrebuildConfiguration {
+        #[command(subcommand)]
+        command: PrebuildConfigurationCommand,
+    },
+    /// Read the tenant's prebuild limits, or set them (Owner only).
+    PrebuildSettings {
+        #[command(subcommand)]
+        command: PrebuildSettingsCommand,
+    },
+    /// List and read the prebuilds that install a repository's dependencies ahead of its sessions, and preview one.
+    Prebuild {
+        #[command(subcommand)]
+        command: PrebuildCommand,
+    },
+    /// List and read the devcontainer.json templates, and open a pull request that adds one to a repository.
+    PrebuildTemplate {
+        #[command(subcommand)]
+        command: PrebuildTemplateCommand,
     },
     /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
@@ -905,6 +926,9 @@ struct SessionStartArgs {
     /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
     #[arg(long = "tag", value_name = "TAG")]
     tag: Vec<String>,
+    /// Boot the plain base image on every box the session ever boots, even when its repository has a prebuild.
+    #[arg(long)]
+    no_prebuild: bool,
 }
 
 #[derive(Subcommand)]
@@ -934,8 +958,11 @@ enum SessionCommand {
         /// A tag for the session, such as team:payments; repeat it for each tag, up to 16.
         #[arg(long = "tag", value_name = "TAG")]
         tag: Vec<String>,
+        /// Boot the plain base image on every box the session ever boots, even when its repository has a prebuild.
+        #[arg(long)]
+        no_prebuild: bool,
     },
-    /// Show one session with the stops of it that failed and the image its latest turn boots.
+    /// Show one session with the stops of it that failed, the image its latest turn boots, and whether its box booted a prebuild: Hit, Miss or None with the reason.
     Get {
         /// The sessionId or name tumpel session list prints.
         session_id: String,
@@ -1330,6 +1357,9 @@ enum TurnCommand {
         /// When the work is done: the harness keeps working until this holds. See tumpel harness list for which harnesses take a goal.
         #[arg(long)]
         goal: Option<String>,
+        /// The model this turn and the session's later turns run; left out, the session keeps its model.
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Show one turn with the image its box boots.
     Get {
@@ -1509,6 +1539,162 @@ enum MistralCommand {
 enum VibeCommand {
     /// Start a session with its first prompt on a persona that runs Mistral Vibe; takes the flags of tumpel session start.
     Start(SessionStartArgs),
+}
+
+#[derive(Subcommand)]
+enum PrebuildConfigurationCommand {
+    /// Onboard a repository: store its configuration and start its first prebuild.
+    Create {
+        /// The GitHub repository, as `https://github.com/owner/name`.
+        #[arg(long)]
+        repository: String,
+        /// The branch to build from; left out, the repository's default branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// A `secretSetId` the prebuild's setup commands read; repeat it for each secret set.
+        #[arg(long = "secret-set-id", value_name = "SECRET_SET_ID")]
+        secret_set_id: Vec<String>,
+        /// Build again after each push to the branch that changes the cache key files.
+        #[arg(long)]
+        automatic_builds: bool,
+        /// Build again when a release brings a new base image.
+        #[arg(long)]
+        rebuild_on_base_image_change: bool,
+    },
+    /// List the tenant's prebuild configurations, or the one of a repository.
+    List {
+        /// The GitHub repository, as `https://github.com/owner/name`.
+        #[arg(long)]
+        repository: Option<String>,
+    },
+    /// Show one configuration with its status and, when it fails, the reason and the failed key.
+    Get {
+        /// The `prebuildConfigurationId` that tumpel prebuild-configuration list prints.
+        prebuild_configuration_id: String,
+    },
+    /// Change a configuration's branch, secret sets or build settings (Owner only); everything left out stays.
+    Update {
+        /// The `prebuildConfigurationId` that tumpel prebuild-configuration list prints.
+        prebuild_configuration_id: String,
+        /// The branch to build from.
+        #[arg(long)]
+        branch: Option<String>,
+        /// A `secretSetId` that replaces the configuration's secret sets; repeat it for each secret set.
+        #[arg(
+            long = "secret-set-id",
+            value_name = "SECRET_SET_ID",
+            conflicts_with = "no_secret_sets"
+        )]
+        secret_set_id: Vec<String>,
+        /// Remove every secret set from the configuration.
+        #[arg(long)]
+        no_secret_sets: bool,
+        /// Build again after each push to the branch that changes the cache key files.
+        #[arg(long, value_name = "true|false")]
+        automatic_builds: Option<bool>,
+        /// Build again when a release brings a new base image.
+        #[arg(long, value_name = "true|false")]
+        rebuild_on_base_image_change: Option<bool>,
+    },
+    /// Set a configuration Active to build now, or Inactive to pause its builds (Owner only).
+    SetStatus {
+        /// The `prebuildConfigurationId` that tumpel prebuild-configuration list prints.
+        prebuild_configuration_id: String,
+        /// Active or Inactive.
+        #[arg(long, value_name = "Active|Inactive")]
+        status: String,
+    },
+    /// Offboard a repository: delete its configuration and every prebuild of it (Owner only).
+    Delete {
+        /// The `prebuildConfigurationId` that tumpel prebuild-configuration list prints.
+        prebuild_configuration_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PrebuildSettingsCommand {
+    /// Print the tenant's prebuild limits.
+    Get,
+    /// Change the tenant's prebuild limits; a limit left out stays.
+    Set {
+        /// Failed builds in a row that move a configuration to Failed.
+        #[arg(long)]
+        failure_limit: Option<String>,
+        /// Newest base images Tumpel keeps for the tenant's prebuilds.
+        #[arg(long)]
+        kept_base_images: Option<String>,
+        /// Secret sets one configuration can attach.
+        #[arg(long)]
+        max_secret_sets: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PrebuildCommand {
+    /// List the prebuilds of one repository, or of every repository when left out, newest first.
+    List {
+        /// The GitHub repository, as `https://github.com/owner/name`.
+        #[arg(long)]
+        repository: Option<String>,
+        /// Keep only the prebuilds in this state, such as Done or Failed.
+        #[arg(long)]
+        state: Option<String>,
+    },
+    /// Show one prebuild.
+    Get {
+        /// The prebuildId tumpel prebuild list prints.
+        prebuild_id: String,
+    },
+    /// Show why a Failed prebuild failed: the phase and its fix.
+    Failure {
+        /// The prebuildId tumpel prebuild list prints.
+        prebuild_id: String,
+    },
+    /// Show what a prebuild would run: the commands in order, containerEnv, the key files, the input digest and what a build would refuse.
+    Preview {
+        /// The GitHub repository, as `https://github.com/owner/name`.
+        #[arg(long)]
+        repository: String,
+        /// The branch to read; left out, the repository's default branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// A devcontainer.json to preview in place of the branch's own.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PrebuildTemplateCommand {
+    /// List every template with its versions, newest first, and the toolchains each version pins.
+    List,
+    /// Show one template version with its devcontainer.json.
+    Get {
+        /// The template, such as `npm`, `rust` or `python`.
+        #[arg(long)]
+        template: String,
+        /// The version tumpel prebuild-template list prints.
+        #[arg(long)]
+        version: String,
+    },
+    /// Open a pull request that adds a template version's devcontainer.json to a branch of a repository.
+    OpenPullRequest {
+        /// The GitHub repository, as `https://github.com/owner/name`.
+        #[arg(long)]
+        repository: String,
+        /// The template, such as `npm`, `rust` or `python`.
+        #[arg(long)]
+        template: String,
+        /// The version tumpel prebuild-template list prints.
+        #[arg(long)]
+        version: String,
+        /// The branch the pull request targets; left out, the repository's default branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Replace the branch's devcontainer.json; without it a branch that holds one is refused.
+        #[arg(long)]
+        replace: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2236,6 +2422,10 @@ fn main() -> ExitCode {
             Command::Transcript { command } => sessions::transcript(command).await,
             Command::Snapshot { command } => sessions::snapshot(command).await,
             Command::Metrics { command } => metrics::metrics(command).await,
+            Command::PrebuildConfiguration { command } => prebuilds::prebuild_configuration(command).await,
+            Command::PrebuildSettings { command } => prebuilds::prebuild_settings(command).await,
+            Command::Prebuild { command } => prebuilds::prebuild(command).await,
+            Command::PrebuildTemplate { command } => prebuilds::prebuild_template(command).await,
             Command::ClaudeSetup { command } => claude_setups::claude_setup(command).await,
             Command::Openrouter { command } => openrouter::openrouter(command).await,
             Command::Mistral { command } => mistral::mistral(command).await,

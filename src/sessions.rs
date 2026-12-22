@@ -1,6 +1,6 @@
 use crate::api::types::{
-    BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionEdit, BulkSessionEditEdit,
-    BulkSessionEditResultResultsItem as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
+    BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionChange, BulkSessionEdit,
+    BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
     SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason,
     TurnSend,
 };
@@ -119,17 +119,6 @@ async fn patch_tags(
     print_json(&shown(outcome, || format!("{endpoint}/v1/sessions/{session_id}/tags"))?)
 }
 
-async fn get(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
-    let session = id("sessionId", session_id)?;
-    let mut json = shown(client.sessions_get(&session).await, || {
-        format!("{endpoint}/v1/sessions/{session_id}")
-    })?;
-    if let Some(fields) = json.as_object_mut() {
-        fields.remove("prebuildLayer");
-    }
-    print_sessions(&json)
-}
-
 async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
     let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
     let result = answered(client.sessions_bulk_edit(&body).await, || {
@@ -170,22 +159,28 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             persona_id,
             box_retention,
             tag,
+            no_prebuild,
         } => {
             let body = SessionStartFromIssue {
                 box_retention: retention(box_retention.as_deref())?,
                 issue_number: parsed("--issue-number", &issue_number)?,
                 model: parsed("--model", &model)?,
-                no_prebuild: None,
                 persona_id: id("--persona-id", &persona_id)?,
                 owner: parsed("--owner", &owner)?,
                 name: parsed("--name", &name)?,
                 tags: tags("--tag", &tag)?,
+                no_prebuild: no_prebuild.then_some(true),
             };
             print_sessions(&shown(client.sessions_start_from_issue(&body).await, || {
                 format!("{endpoint}/v1/sessions/from-issue")
             })?)
         }
-        SessionCommand::Get { session_id } => get(&client, &endpoint, &session_id).await,
+        SessionCommand::Get { session_id } => {
+            let session = id("sessionId", &session_id)?;
+            print_sessions(&shown(client.sessions_get(&session).await, || {
+                format!("{endpoint}/v1/sessions/{session_id}")
+            })?)
+        }
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
         SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
@@ -273,7 +268,6 @@ async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Resu
     let body = SessionStart {
         box_retention: retention(args.box_retention.as_deref())?,
         model: parsed("--model", &args.model)?,
-        no_prebuild: None,
         persona_id: id("--persona-id", &args.persona_id)?,
         prompt: parsed("--prompt", &args.prompt)?,
         repository: parsed("--repository", &args.repository)?,
@@ -283,6 +277,7 @@ async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Resu
             .map(|value| parsed("--spine-item", value))
             .transpose()?,
         tags: tags("--tag", &args.tag)?,
+        no_prebuild: args.no_prebuild.then_some(true),
     };
     print_sessions(&shown(client.sessions_start(&body).await, || {
         format!("{endpoint}/v1/sessions")
@@ -455,11 +450,13 @@ pub async fn turn(command: TurnCommand) -> Result<()> {
             session_id,
             prompt,
             goal,
+            model,
         } => {
             let session = id("sessionId", &session_id)?;
             let body = TurnSend {
                 prompt: parsed("--prompt", &prompt)?,
                 goal: goal.map(|value| parsed("--goal", &value)).transpose()?,
+                model: model.map(|value| parsed("--model", &value)).transpose()?,
             };
             print_json(&shown(client.turns_send(&session, &body).await, || {
                 format!("{endpoint}/v1/sessions/{session_id}/turns")
@@ -600,7 +597,7 @@ async fn archive(
         for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
             let body = BulkSessionEdit {
                 session_ids: chunk.to_vec(),
-                edit: BulkSessionEditEdit::Archive(BulkSessionArchive {
+                edit: BulkSessionChange::Archive(BulkSessionArchive {
                     kind: BulkSessionArchiveKind::Archive,
                 }),
             };
@@ -627,6 +624,9 @@ async fn archive(
         .filter_map(|id| archived.get(id.as_str()))
         .collect::<Vec<_>>();
     print_json(&ordered)?;
+    if (completed.is_err() || unrecognised) && !refused.is_empty() {
+        eprintln!("{}", refused.join("\n"));
+    }
     completed?;
     if unrecognised {
         return Err(crate::unrecognised_response(endpoint).into());
