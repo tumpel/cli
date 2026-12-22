@@ -2086,6 +2086,9 @@ async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
     from_issue["issue"] = json!({"sessionId": ID, "issueNumber": 7, "title": "Fix the build",
                                  "htmlUrl": "https://github.com/example/project/issues/7",
                                  "branch": "ticket/7-fix-the-build"});
+    from_issue["session"]["origin"] = json!({"kind": "Issue", "issueNumber": 7, "title": "Fix the build",
+                                             "htmlUrl": "https://github.com/example/project/issues/7",
+                                             "branch": "ticket/7-fix-the-build"});
     let stdout = http(
         &[
             "session",
