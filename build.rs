@@ -4,8 +4,8 @@ mod release_version;
 #[path = "generate_api.rs"]
 mod generate_api;
 
-const PROTOCOL_VERSION: &str = "2.0.0-rc.61";
-const OPENAPI_SHA256: &str = "30ed758110644034fbd9a4c8a3a8f651c8bb3952e3969c689d758de3e00a4b50";
+const PROTOCOL_VERSION: &str = "2.0.0-rc.65";
+const OPENAPI_SHA256: &str = "9a6696bb3aff3fd15bcf7244e7b7c01f4dc726ac1d8daac06f21f16a2306a314";
 
 fn main() -> Result<(), String> {
     release_version::release_version()?;

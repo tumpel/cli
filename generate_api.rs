@@ -147,6 +147,7 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
     discriminate_enums(&mut file, spec)?;
     exclusive_unions(&mut file, spec)?;
     let types = types_module(&mut file)?;
+    keep_empty_lists(types, "TenantConfig", &["harness_pins"])?;
     string_newtypes(types)?;
     unrecognised_predicates(types);
     Ok(prettyplease::unparse(&file))
@@ -300,6 +301,45 @@ fn open_structs(types: &mut [syn::Item], names: &BTreeSet<String>) -> Result<(),
             }
         }
         declared.attrs = kept;
+    }
+    Ok(())
+}
+
+fn keep_empty_lists(types: &mut [syn::Item], name: &str, lists: &[&str]) -> Result<(), String> {
+    for item in types {
+        let syn::Item::Struct(declared) = item else {
+            continue;
+        };
+        if declared.ident != name {
+            continue;
+        }
+        for field in &mut declared.fields {
+            if !field
+                .ident
+                .as_ref()
+                .is_some_and(|ident| lists.iter().any(|list| ident == list))
+            {
+                continue;
+            }
+            let Some(attribute) = field
+                .attrs
+                .iter_mut()
+                .find(|attribute| attribute_names(attribute, "serde", "Vec::is_empty"))
+            else {
+                continue;
+            };
+            let mut options = attribute
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .map_err(|e| format!("progenitor emitted a serde attribute syn cannot read: {e}"))?;
+            for option in &mut options {
+                if option.path().is_ident("skip_serializing_if") {
+                    *option = syn::parse_quote!(skip_serializing_if = "::std::option::Option::is_none");
+                }
+            }
+            *attribute = syn::parse_quote!(#[serde(#options)]);
+            let list = &field.ty;
+            field.ty = syn::parse_quote!(::std::option::Option<#list>);
+        }
     }
     Ok(())
 }

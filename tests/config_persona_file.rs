@@ -14,9 +14,12 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
                        "connectorNames": [], "files": [{"from": "AGENTS.md", "path": "AGENTS.md"}],
                        "tumpelMcp": false}],
         "secretSets": [{"name": "prod", "secrets": []}],
-        "harnessPins": [],
-        "hosts": [],
+        "harnessPins": [], "hosts": [],
     });
+    let mut file = config.clone();
+    for kept_when_empty in ["triggers", "crews", "arbiters"] {
+        file[kept_when_empty] = json!([]);
+    }
     let plan = json!({"changes": [{"action": "Create", "resource": "Persona", "name": "reviewer",
                                    "description": "create persona reviewer"}]})
     .to_string();
@@ -28,7 +31,7 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
     let credentials = directory.path().join("env");
     std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
     std::fs::write(directory.path().join("AGENTS.md"), instructions).unwrap();
-    std::fs::write(directory.path().join("tumpel.json"), config.to_string()).unwrap();
+    std::fs::write(directory.path().join("tumpel.json"), file.to_string()).unwrap();
 
     let validated = tokio::time::timeout(
         Duration::from_secs(10),

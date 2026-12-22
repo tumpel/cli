@@ -9,7 +9,7 @@ async fn config_takes_a_schedule_trigger_through_validate_plan_and_apply() {
     let source = json!({"kind": "Schedule", "repository": "https://github.com/example/project",
                         "when": {"kind": "Cron", "expression": "0 7 * * *", "timeZone": "Europe/Amsterdam"}});
     let config = json!({
-        "personas": [], "secretSets": [], "harnessPins": [], "hosts": [],
+        "personas": [], "secretSets": [], "hosts": [],
         "triggers": [{"name": "nightly", "source": source, "personaName": "reviewer",
                       "model": "claude-opus-5-5", "prompt": "Review the open pull requests."}]
     });

@@ -97,7 +97,7 @@ enum Command {
         #[command(subcommand)]
         command: SessionLifecycleCommand,
     },
-    /// List the harness catalog and pin a harness to one of its versions.
+    /// List the harness catalog.
     Harness {
         #[command(subcommand)]
         command: HarnessCommand,
@@ -137,7 +137,7 @@ enum Command {
         #[command(subcommand)]
         command: GithubCommand,
     },
-    /// Keep the tenant's personas, secret sets, harness pins and host labels in one file.
+    /// Keep the tenant's personas, secret sets, host labels and triggers in one file.
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
@@ -263,7 +263,7 @@ enum ConfigCommand {
     },
     /// Print the current value of one field of the tenant config as JSON, or the whole config at /; a secret value is never shown.
     Get {
-        /// The field as / then the list, the entry's name and the field, such as `/personas/reviewer/boxMemoryMib`; a pin is named by its harness and a host by its hostId.
+        /// The field as / then the list, the entry's name and the field, such as `/personas/reviewer/boxMemoryMib`; a host is named by its hostId.
         path: String,
     },
     /// Change one field of the tenant config; every other field stays as it is.
@@ -277,7 +277,7 @@ enum ConfigCommand {
         #[arg(long)]
         stdin: bool,
     },
-    /// Delete one entry or field of the tenant config: a persona, secret set, member, pin, trigger, persona file, connector or host label.
+    /// Delete one entry or field of the tenant config: a persona, secret set, member, trigger, persona file, connector or host label.
     Delete {
         /// The entry or field, such as `/secretSets/prod/secrets/GITHUB_TOKEN`.
         path: String,
@@ -451,20 +451,6 @@ impl LifecycleTimeouts {
 enum HarnessCommand {
     /// List every harness and version the catalog offers.
     List,
-    /// List the tenant's harness pins.
-    ListPins,
-    /// Pin a harness to a catalog version, replacing its pin.
-    Pin {
-        /// The harness, such as `ClaudeCode`.
-        harness: String,
-        /// A version tumpel harness list prints for it.
-        version: String,
-    },
-    /// Remove the pin of a harness.
-    Unpin {
-        /// The harness, such as `ClaudeCode`.
-        harness: String,
-    },
 }
 
 #[derive(Subcommand)]
