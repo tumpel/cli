@@ -128,6 +128,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             persona_id,
             box_retention,
             tag,
+            no_prebuild,
         } => {
             let body = SessionStartFromIssue {
                 box_retention: retention(box_retention.as_deref())?,
@@ -137,6 +138,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 owner: parsed("--owner", &owner)?,
                 name: parsed("--name", &name)?,
                 tags: tags("--tag", &tag)?,
+                no_prebuild: no_prebuild.then_some(true),
             };
             print_sessions(&shown(client.sessions_start_from_issue(&body).await, || {
                 format!("{endpoint}/v1/sessions/from-issue")
@@ -144,13 +146,9 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         }
         SessionCommand::Get { session_id } => {
             let session = id("sessionId", &session_id)?;
-            let mut json = shown(client.sessions_get(&session).await, || {
+            print_sessions(&shown(client.sessions_get(&session).await, || {
                 format!("{endpoint}/v1/sessions/{session_id}")
-            })?;
-            if let Some(fields) = json.as_object_mut() {
-                fields.remove("prebuildLayer");
-            }
-            print_sessions(&json)
+            })?)
         }
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
         SessionCommand::PatchTags {
@@ -247,6 +245,7 @@ async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Resu
             .map(|value| parsed("--spine-item", value))
             .transpose()?,
         tags: tags("--tag", &args.tag)?,
+        no_prebuild: args.no_prebuild.then_some(true),
     };
     print_sessions(&shown(client.sessions_start(&body).await, || {
         format!("{endpoint}/v1/sessions")
