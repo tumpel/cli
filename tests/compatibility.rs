@@ -2082,6 +2082,10 @@ async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+    let mut from_issue = started.clone();
+    from_issue["issue"] = json!({"sessionId": ID, "issueNumber": 7, "title": "Fix the build",
+                                 "htmlUrl": "https://github.com/example/project/issues/7",
+                                 "branch": "ticket/7-fix-the-build"});
     let stdout = http(
         &[
             "session",
@@ -2102,14 +2106,14 @@ async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
             &format!(
                 r#"POST /v1/sessions/from-issue HTTP/1.1 {{"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
             ),
-            &started,
+            &from_issue,
         )],
         0,
         false,
         &format!("{ID}\n"),
     )
     .await;
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), from_issue);
     let stdout = http(
         &[
             "session",
