@@ -1,5 +1,6 @@
 use crate::api::types::{
-    BoxRetention, BulkSessionEdit, EntityId, Harness, ProblemCode, Session, SessionStart, SessionStartFromIssue,
+    BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionEdit, BulkSessionEditEdit,
+    BulkSessionEditResultResultsItem as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
     SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason,
     TurnSend,
 };
@@ -158,9 +159,29 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
         SessionCommand::BulkEdit { file } => {
             let body: BulkSessionEdit = crate::resources::read_json(&file, "BulkSessionEdit")?;
-            print_json(&shown(client.sessions_bulk_edit(&body).await, || {
+            let result = answered(client.sessions_bulk_edit(&body).await, || {
                 format!("{endpoint}/v1/sessions/bulk-edit")
-            })?)
+            })?;
+            print_json(&result)?;
+            if result
+                .results
+                .iter()
+                .any(|row| matches!(row, BulkOutcome::Unrecognised(_)))
+            {
+                return Err(crate::unrecognised_response(&endpoint).into());
+            }
+            let refused = result
+                .results
+                .iter()
+                .filter(|row| matches!(row, BulkOutcome::BulkSessionEditRefused(_)))
+                .count();
+            if refused > 0 {
+                bail!(
+                    "{refused} of {} sessions were refused. Read the refusal for each session.",
+                    result.results.len()
+                );
+            }
+            Ok(())
         }
         SessionCommand::PatchTags {
             session_id,
@@ -569,66 +590,47 @@ async fn archive(
         .collect::<Vec<_>>();
     let mut archived = HashMap::new();
     let mut refused = Vec::new();
-    for (index, chunk) in distinct.chunks(BULK_SESSION_LIMIT).enumerate() {
-        let body = serde_json::from_value::<BulkSessionEdit>(serde_json::json!({
-            "sessionIds": chunk,
-            "edit": { "kind": "Archive" }
-        }))?;
-        let result = match response(client.sessions_bulk_edit(&body).await, || {
-            format!("{endpoint}/v1/sessions/bulk-edit")
-        })?
-        .recognised()?
-        {
-            Ok(result) => result,
-            Err(problem)
-                if index == 0 && problem.code == ProblemCode::NotFound && problem.title.as_str() == "No such route" =>
-            {
-                return archive_individually(client, endpoint, &sessions).await;
-            }
-            Err(problem) => bail!("{}", problem_text(&problem)),
-        };
-        for outcome in result.results {
-            let item = serde_json::to_value(outcome)?;
-            if let Some(session_id) = item["sessionId"].as_str() {
-                if item["kind"] == "Edited" {
-                    archived.insert(session_id.to_owned(), item["session"].clone());
-                } else if let Some(problem) = crate::problem_fields(&item["problem"]) {
-                    refused.push(format!("session {session_id}: {problem}"));
+    let mut unrecognised = false;
+    let completed: Result<()> = async {
+        for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
+            let body = BulkSessionEdit {
+                session_ids: chunk.to_vec(),
+                edit: BulkSessionEditEdit::BulkSessionArchive(BulkSessionArchive {
+                    kind: BulkSessionArchiveKind::Archive,
+                }),
+            };
+            let result = answered(client.sessions_bulk_edit(&body).await, || {
+                format!("{endpoint}/v1/sessions/bulk-edit")
+            })?;
+            for outcome in result.results {
+                match outcome {
+                    BulkOutcome::BulkSessionEdited(item) => {
+                        archived.insert(item.session_id.to_string(), item.session);
+                    }
+                    BulkOutcome::BulkSessionEditRefused(item) => {
+                        refused.push(format!("session {}: {}", *item.session_id, problem_text(&item.problem)));
+                    }
+                    BulkOutcome::Unrecognised(_) => unrecognised = true,
                 }
             }
         }
+        Ok(())
     }
+    .await;
     let ordered = sessions
         .iter()
         .filter_map(|id| archived.get(id.as_str()))
         .collect::<Vec<_>>();
     print_json(&ordered)?;
-    archive_refusals(distinct.len(), &refused)
-}
-
-async fn archive_individually(client: &Client, endpoint: &str, sessions: &[EntityId]) -> Result<()> {
-    let mut archived = Vec::new();
-    let mut refused = Vec::new();
-    for session in sessions {
-        match response(client.sessions_archive(session).await, || {
-            format!("{endpoint}/v1/sessions/{}/archive", **session)
-        })? {
-            ApiResponse::Refusal(problem) => {
-                refused.push(format!("session {}: {}", **session, problem_text(&problem)));
-            }
-            outcome => archived.push(outcome.shown()?),
-        }
+    completed?;
+    if unrecognised {
+        return Err(crate::unrecognised_response(endpoint).into());
     }
-    print_json(&archived)?;
-    archive_refusals(sessions.len(), &refused)
-}
-
-fn archive_refusals(count: usize, refused: &[String]) -> Result<()> {
     if !refused.is_empty() {
         bail!(
             "{} of {} sessions were not archived:\n{}",
             refused.len(),
-            count,
+            distinct.len(),
             refused.join("\n")
         );
     }

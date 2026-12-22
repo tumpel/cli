@@ -115,7 +115,13 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     .unwrap();
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(output.status.code(), Some(0));
-    let archives = ["POST /v1/sessions/bulk-edit HTTP/1.1"; 2].map(str::to_string);
+    let archives = sessions.chunks(50).map(|chunk| {
+        let ids = chunk.iter().map(|session| &session["sessionId"]).collect::<Vec<_>>();
+        format!(
+            r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"sessionIds":{},"edit":{{"kind":"Archive"}}}}"#,
+            json!(ids)
+        )
+    });
     assert_eq!(
         served.await.unwrap(),
         [

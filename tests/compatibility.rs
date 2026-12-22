@@ -187,7 +187,7 @@ async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id(
         &[
             ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
             ("GET /v1/sessions/calm%20crow HTTP/1.1", &calm),
-            ("POST /v1/sessions/bulk-edit HTTP/1.1", &bulk),
+            (&format!(r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"sessionIds":["{OTHER_ID}","{THIRD_ID}"],"edit":{{"kind":"Archive"}}}}"#), &bulk),
         ],
         0,
         false,
