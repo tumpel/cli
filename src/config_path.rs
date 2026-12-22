@@ -707,6 +707,9 @@ fn trigger_write(
     let (field, raw) = match (field, edit) {
         (TriggerField::Whole, Edit::Delete) => return Ok(Write::DeleteTrigger(id)),
         (TriggerField::Whole, Edit::Set(_)) => return Err(container(path)),
+        (TriggerField::Model, Edit::Delete) => bail!(
+            "{path} cannot be deleted on its own; to drop the model, apply a config that lists the trigger without one, or delete the trigger and create it again"
+        ),
         (_, Edit::Delete) => return Err(required(path)),
         (field, Edit::Set(raw)) => (field, raw),
     };
