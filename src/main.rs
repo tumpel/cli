@@ -1349,6 +1349,9 @@ enum TurnCommand {
         /// When the work is done: the harness keeps working until this holds. See tumpel harness list for which harnesses take a goal.
         #[arg(long)]
         goal: Option<String>,
+        /// The model this turn and the session's later turns run; left out, the session keeps its model.
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Show one turn with the image its box boots.
     Get {
