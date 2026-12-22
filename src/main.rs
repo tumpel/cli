@@ -908,9 +908,9 @@ struct SessionStartArgs {
     /// The GitHub repository, as `https://github.com/owner/name`.
     #[arg(long)]
     repository: String,
-    /// The model the harness uses.
+    /// The model the session runs; left out, the model in the persona's harness settings applies, then the harness's own default.
     #[arg(long)]
-    model: String,
+    model: Option<String>,
     /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
     #[arg(long)]
     persona_id: String,
@@ -946,9 +946,9 @@ enum SessionCommand {
         /// The number of an open issue of that repository.
         #[arg(long)]
         issue_number: String,
-        /// The model the harness uses.
+        /// The model the session runs; left out, the model in the persona's harness settings applies, then the harness's own default.
         #[arg(long)]
-        model: String,
+        model: Option<String>,
         /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
         #[arg(long)]
         persona_id: String,
@@ -1162,9 +1162,9 @@ struct TriggerFields {
     /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
     #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
-    /// The model of every session it starts, or with --session that session's model; one the persona's harness runs.
-    #[arg(long, required = false, required_unless_present = "given")]
-    model: String,
+    /// The model of every session it starts; one the persona's harness runs. Left out, a session it starts runs the model in the persona's harness settings, then the harness's own default. With --session, name the model that session has, or leave it out when that session has none.
+    #[arg(long)]
+    model: Option<String>,
     /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
     #[arg(long, required_unless_present_any = ["prompt_file", "given"], conflicts_with = "prompt_file")]
     prompt: Option<String>,
@@ -1228,7 +1228,7 @@ struct CrewFields {
     /// The `personaId` the crew's foreman sessions run; tumpel persona list prints it.
     #[arg(long, required = false, required_unless_present = "given")]
     foreman_persona_id: String,
-    /// A member as `<personaId>,<model>,<description>`, such as `<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast`. Repeat it for each member, in the order the crew offers them.
+    /// A member as `<personaId>,<model>,<description>`, such as `<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast`. Leave the model empty, as in `<personaId>,,Small UI fixes`, to run the model in the persona's harness settings, then the harness's own default. Repeat it for each member, in the order the crew offers them.
     #[arg(
         long,
         value_name = "PERSONA_ID,MODEL,DESCRIPTION",

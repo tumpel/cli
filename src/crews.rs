@@ -16,11 +16,11 @@ pub async fn crew(command: CrewCommand) -> Result<()> {
 fn member(spec: &str) -> Result<CrewMember> {
     let mut parts = spec.splitn(3, ',');
     let (Some(persona_id), Some(model), Some(description)) = (parts.next(), parts.next(), parts.next()) else {
-        bail!("--member {spec:?} is not <personaId>,<model>,<description>, such as <personaId>,claude-sonnet-5-5,Small UI fixes");
+        bail!("--member {spec:?} is not <personaId>,<model>,<description>, such as <personaId>,claude-sonnet-5-5,Small UI fixes; leave the model empty to run the persona's own, as in <personaId>,,Small UI fixes");
     };
     Ok(CrewMember {
         description: parsed("--member", description)?,
-        model: parsed("--member", model)?,
+        model: (!model.is_empty()).then(|| parsed("--member", model)).transpose()?,
         persona_id: id("--member", persona_id)?,
     })
 }
@@ -116,11 +116,11 @@ mod tests {
     const ARBITER: &str = "00000000-0000-4000-8000-000000000004";
 
     #[tokio::test]
-    async fn crew_update_from_flags_puts_every_member_in_order_with_the_arbiter_picker() {
+    async fn crew_update_from_flags_puts_every_member_in_order_and_reads_an_empty_model_as_the_personas_own() {
         let crew = json!({
             "crewId": CREW_ID, "tenantId": CREW_ID, "name": "web", "foremanPersonaId": FOREMAN,
             "members": [{"personaId": MEMBER, "model": "claude-sonnet-5-5", "description": "Small UI fixes, cheap"},
-                        {"personaId": MEMBER, "model": "vendor/model:free", "description": "Docs"}],
+                        {"personaId": MEMBER, "description": "Docs, guides"}],
             "picker": {"kind": "Arbiter", "arbiterId": ARBITER}, "createdAt": 1, "updatedAt": 2
         });
         let body = crew.to_string();
@@ -141,7 +141,7 @@ mod tests {
                     foreman_persona_id: FOREMAN.to_string(),
                     member: vec![
                         format!("{MEMBER},claude-sonnet-5-5,Small UI fixes, cheap"),
-                        format!("{MEMBER},vendor/model:free,Docs"),
+                        format!("{MEMBER},,Docs, guides"),
                     ],
                     arbiter_id: Some(ARBITER.to_string()),
                 }),
@@ -158,7 +158,7 @@ mod tests {
             json!({
                 "name": "web", "foremanPersonaId": FOREMAN,
                 "members": [{"personaId": MEMBER, "model": "claude-sonnet-5-5", "description": "Small UI fixes, cheap"},
-                            {"personaId": MEMBER, "model": "vendor/model:free", "description": "Docs"}],
+                            {"personaId": MEMBER, "description": "Docs, guides"}],
                 "picker": {"kind": "Arbiter", "arbiterId": ARBITER}
             })
         );

@@ -99,7 +99,7 @@ Create a persona on that secret set. Add `--tumpel-mcp` so a subscribed session 
 tumpel persona create --name vibe --harness MistralAgent --secret-set-id <secretSetId> --no-connectors --tumpel-mcp
 ```
 
-`tumpel vibe start` takes the flags of `tumpel session start`. It reads the persona first and exits with code 2, without starting a session, when the persona does not run Mistral Vibe. The model is `mistral-large-4-0` or `mistral-medium-3.5`:
+`tumpel vibe start` takes the flags of `tumpel session start`. It reads the persona first and exits with code 2, without starting a session, when the persona does not run Mistral Vibe. Leave `--model` out to run the model in the persona's harness settings, then the harness's own default. To name one, pass `mistral-large-4-0` or `mistral-medium-3.5`:
 
 ```sh
 tumpel vibe start --persona-id <personaId> --repository https://github.com/owner/name \
@@ -114,12 +114,13 @@ tumpel subscription create --session-id "wise owl" --prompt "Review each pull re
   --expires-at 2026-12-31T00:00:00Z
 ```
 
-Name a crew a foreman hands work to. Each `--member` is a persona, a model and the line that says what work it is for. Left out, `--arbiter-id` lets the foreman pick the member itself:
+Name a crew a foreman hands work to. Each `--member` is a persona, a model and the line that says what work it is for. Leave the model empty to run the persona's own. Left out, `--arbiter-id` lets the foreman pick the member itself:
 
 ```sh
 tumpel crew create --name web --foreman-persona-id <personaId> \
   --member "<personaId>,claude-sonnet-5-5,Small UI fixes; cheap and fast" \
-  --member "<personaId>,claude-opus-5-5,Hard bugs and refactors"
+  --member "<personaId>,claude-opus-5-5,Hard bugs and refactors" \
+  --member "<personaId>,,Docs"
 ```
 
 ## Arbiters

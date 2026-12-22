@@ -94,7 +94,11 @@ async fn trigger_create(
                     .as_deref()
                     .map(|from| id("--handover-from", from).map(|session_id| TriggerHandover { session_id }))
                     .transpose()?,
-                model: parsed("--model", &fields.model)?,
+                model: fields
+                    .model
+                    .as_deref()
+                    .map(|value| parsed("--model", value))
+                    .transpose()?,
                 name: parsed("--name", &fields.name)?,
                 persona_id: id("--persona-id", &fields.persona_id)?,
                 prompt: prompt(fields.prompt, fields.prompt_file)?

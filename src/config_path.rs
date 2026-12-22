@@ -707,6 +707,7 @@ fn trigger_write(
     let (field, raw) = match (field, edit) {
         (TriggerField::Whole, Edit::Delete) => return Ok(Write::DeleteTrigger(id)),
         (TriggerField::Whole, Edit::Set(_)) => return Err(container(path)),
+        (TriggerField::Model, Edit::Delete) => bail!("{path} cannot be cleared here; set it to another model instead"),
         (_, Edit::Delete) => return Err(required(path)),
         (field, Edit::Set(raw)) => (field, raw),
     };
@@ -945,10 +946,12 @@ fn selected<'a, T>(
 fn trigger_value(trigger: &Trigger, personas: &[PersonaApi93], include_persona: bool) -> Result<Value> {
     let mut value = serde_json::json!({
         "name": trigger.name,
-        "model": trigger.model,
         "prompt": trigger.prompt,
         "source": trigger.source,
     });
+    if let Some(model) = &trigger.model {
+        value["model"] = serde_json::to_value(model)?;
+    }
     if include_persona {
         let persona = personas.iter().find(|persona| persona.persona_id == trigger.persona_id).ok_or_else(|| {
             anyhow!("trigger {} names persona {}, which tumpel persona list does not show; point it at a persona with tumpel trigger update", *trigger.name, *trigger.persona_id)
