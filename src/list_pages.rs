@@ -19,7 +19,7 @@ where
     let mut after = None;
     let mut cursors = HashSet::new();
     loop {
-        let (rows, next) = page(fetch(after.as_ref()).await, endpoint, after.is_none())?;
+        let (rows, next) = page::<_, C>(fetch(after.as_ref()).await, endpoint, after.is_none())?;
         items.extend(rows);
         let Some(next) = next else {
             return Ok(Value::Array(items));

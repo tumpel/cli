@@ -335,19 +335,18 @@ async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
 
 #[tokio::test]
 async fn session_statuses_sends_every_tag_with_every_page() {
-    let status = |session_id: &str, last_turn: Value| {
-        json!({"sessionId": session_id, "label": "wise owl", "state": "Idle", "enteredAt": "2026-11-24T00:00:00Z",
-               "personaId": ID, "repository": "https://github.com/example/project", "tags": ["docs", "nightly"],
-               "lastTurn": last_turn, "waitingTurns": 0})
-    };
-    let newest = status(
-        ID,
-        json!({"state": "Completed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z"}),
-    );
-    let oldest = status(
-        OTHER_ID,
-        json!({"state": "Failed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z", "reason": "TurnTimedOut"}),
-    );
+    let newest = json!({
+        "sessionId": ID, "label": "wise owl", "state": "Idle", "enteredAt": "2026-11-24T00:00:00Z",
+        "personaId": ID, "repository": "https://github.com/example/project", "tags": ["docs", "nightly"],
+        "lastTurn": {"state": "Completed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z"},
+        "waitingTurns": 0
+    });
+    let oldest = json!({
+        "sessionId": OTHER_ID, "label": "calm crow", "state": "Idle", "enteredAt": "2026-11-24T00:00:00Z",
+        "personaId": ID, "repository": "https://github.com/example/project", "tags": ["docs", "nightly"],
+        "lastTurn": {"state": "Failed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z", "reason": "TurnTimedOut"},
+        "waitingTurns": 0
+    });
     let stdout = http(
         &["session", "statuses", "--tag", "docs", "--tag", "nightly"],
         &[
@@ -384,18 +383,14 @@ async fn session_set_wake_triggers_sends_the_whole_file_under_the_wake_name() {
         body.len()
     );
     let (endpoint, served) = support::serve(vec![response]).await;
+    let wake_set = json!({"triggers": [
+        {"prompt": "Read {{sha}}",
+         "source": {"kind": "GitHub", "event": "status", "conditions": [{"field": "state", "values": ["success"]}]}},
+        {"prompt": "Read the answer",
+         "source": {"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted", "conditions": []}}
+    ]});
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("triggers.json"),
-        json!({"triggers": [
-            {"prompt": "Read {{sha}}",
-             "source": {"kind": "GitHub", "event": "status", "conditions": [{"field": "state", "values": ["success"]}]}},
-            {"prompt": "Read the answer",
-             "source": {"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted", "conditions": []}}
-        ]})
-        .to_string(),
-    )
-    .unwrap();
+    std::fs::write(directory.path().join("triggers.json"), wake_set.to_string()).unwrap();
     let stdout = cli(
         &endpoint,
         directory.path(),
@@ -413,16 +408,10 @@ async fn session_set_wake_triggers_sends_the_whole_file_under_the_wake_name() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), stored);
-    let github = r#"{"prompt":"Read {{sha}}","source":{"conditions":[{"field":"state","values":["success"]}],"event":"status","kind":"GitHub"}}"#;
-    let connector = format!(
-        r#"{{"prompt":"Read the answer","source":{{"conditions":[],"connectorId":"{THIRD_ID}","event":"answer.posted","kind":"Connector"}}}}"#
-    );
-    assert_eq!(
-        served.await.unwrap(),
-        [format!(
-            r#"PUT /v1/sessions/wise%20owl/wake-triggers/pr-123 HTTP/1.1 {{"triggers":[{github},{connector}]}}"#
-        )]
-    );
+    let requests = served.await.unwrap();
+    let (request, sent) = requests[0].split_once(" HTTP/1.1 ").unwrap();
+    assert_eq!(request, "PUT /v1/sessions/wise%20owl/wake-triggers/pr-123");
+    assert_eq!(serde_json::from_str::<Value>(sent).unwrap(), wake_set);
 }
 
 #[tokio::test]
