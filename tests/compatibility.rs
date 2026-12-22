@@ -53,7 +53,7 @@ async fn http(args: &[&str], answers: &[(&str, &Value)], code: i32, warns: bool,
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("tenant.json"),
-        r#"{"personas":[],"secretSets":[],"harnessPins":[],"hosts":[],"triggers":[],"crews":[],"arbiters":[]}"#,
+        r#"{"personas":[],"secretSets":[],"harnessPins":[],"hosts":[]}"#,
     )
     .unwrap();
     let stdout = cli(&endpoint, directory.path(), args, code, warns, lines).await;
@@ -530,7 +530,7 @@ async fn host_list_notes_a_paused_host_and_keeps_hosts_with_a_future_or_missing_
 }
 
 #[tokio::test]
-async fn config_plan_sends_what_released_clis_send_and_prints_a_future_action() {
+async fn config_plan_prints_the_description_of_a_future_action() {
     let stdout = http(&["config", "plan", "tenant.json"], &[(r#"POST /v1/tenant-config/plan HTTP/1.1 {"config":{"harnessPins":[],"hosts":[],"personas":[],"secretSets":[]},"expiryValues":[],"files":[],"secretValues":[]}"#, &json!({"changes": [
             {"action": "Update", "resource": "Persona", "name": "Build", "description": "Update Build"},
             {"action": "FutureAction", "resource": "Persona", "name": "Review", "description": "Migrate Review"}
