@@ -12,10 +12,11 @@ use crate::{OPENAPI_SHA256, PROTOCOL_VERSION};
 
 pub fn generate_api(out_dir: &Path) -> Result<(), String> {
     let text = released_openapi(out_dir)?;
-    let spec: openapiv3::OpenAPI = serde_json::from_str(&text)
+    let mut spec: openapiv3::OpenAPI = serde_json::from_str(&text)
         .map_err(|e| format!("the openapi.json of tumpel/protocol v{PROTOCOL_VERSION} is not OpenAPI 3.0: {e}"))?;
     let document: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| format!("the openapi.json of tumpel/protocol v{PROTOCOL_VERSION} is not JSON: {e}"))?;
+    send_an_empty_pin_list(&mut spec)?;
     write(&out_dir.join("api.rs"), &generated(&spec)?)?;
     write(&out_dir.join("TenantConfig.json"), &tenant_config_schema(&document)?)
 }
@@ -120,6 +121,22 @@ fn closed(mut schema: serde_json::Value) -> serde_json::Value {
         }
     }
     schema
+}
+
+fn send_an_empty_pin_list(spec: &mut openapiv3::OpenAPI) -> Result<(), String> {
+    let config = spec
+        .components
+        .as_mut()
+        .and_then(|components| components.schemas.get_mut("TenantConfig"));
+    if let Some(openapiv3::ReferenceOr::Item(config)) = config {
+        if let openapiv3::SchemaKind::Type(openapiv3::Type::Object(object)) = &mut config.schema_kind {
+            if let Some(openapiv3::ReferenceOr::Item(pins)) = object.properties.get_mut("harnessPins") {
+                pins.schema_data.nullable = true;
+                return Ok(());
+            }
+        }
+    }
+    Err("the released openapi.json holds no harnessPins list in TenantConfig".to_string())
 }
 
 fn settings() -> GenerationSettings {

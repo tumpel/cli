@@ -1238,7 +1238,6 @@ async fn config_init_writes_max_idle_seconds_only_above_zero() {
             ("GET /v1/personas HTTP/1.1", &personas),
             ("GET /v1/secret-sets HTTP/1.1", &json!({"items": [], "nextCursor": "set-page"})),
             ("GET /v1/secret-sets?after=set-page HTTP/1.1", &json!({"items": secret_sets, "nextCursor": null})),
-            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
             ("GET /v1/hosts HTTP/1.1", &json!([])),
             ("GET /v1/connectors HTTP/1.1", &json!([])),
             ("GET /v1/triggers HTTP/1.1", &json!([])),
@@ -1393,20 +1392,6 @@ async fn config_set_finds_a_secret_set_on_a_later_page() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), renamed);
-}
-
-#[tokio::test]
-async fn config_get_reads_a_pin_without_fetching_other_resources() {
-    let pins = json!([{"harness": "ClaudeCode", "harnessVersion": "2.1.0", "pinned": true}]);
-    let output = http(
-        &["config", "get", "/harnessPins/ClaudeCode/harnessVersion"],
-        &[("GET /v1/harnesses/pins HTTP/1.1", &pins)],
-        0,
-        false,
-        "",
-    )
-    .await;
-    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!("2.1.0"));
 }
 
 #[tokio::test]
@@ -1597,7 +1582,6 @@ async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93_and_reads_a
         [
             "GET /v1/personas HTTP/1.1",
             "GET /v1/secret-sets HTTP/1.1",
-            "GET /v1/harnesses/pins HTTP/1.1",
             "GET /v1/hosts HTTP/1.1",
             "GET /v1/connectors HTTP/1.1",
             "GET /v1/triggers HTTP/1.1",
@@ -1733,7 +1717,6 @@ async fn config_init_writes_the_timeouts_each_persona_sets_on_tenant_api_94() {
         &[
             ("GET /v1/personas HTTP/1.1", &personas),
             ("GET /v1/secret-sets HTTP/1.1", &secret_sets),
-            ("GET /v1/harnesses/pins HTTP/1.1", &json!([])),
             ("GET /v1/hosts HTTP/1.1", &json!([])),
             ("GET /v1/connectors HTTP/1.1", &json!([])),
             ("GET /v1/triggers HTTP/1.1", &json!([])),

@@ -1,8 +1,8 @@
 use crate::api::types::{
     ApiKeyValue, ApiKeyValueKind, ConfigSecretSet, EditPersonaFilePatch, EditPersonaFilePatchKind, EntityId, Harness,
-    HarnessPinCreate, Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage,
-    InlinePersonaFile, InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile,
-    PersonaFilePatch, PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
+    Host, HostLabel, HostLabels, HostLabelsPatch, HostPatch, HostPlacement, HostUsage, InlinePersonaFile,
+    InlinePersonaFileReadSource, InlinePersonaFileSource, PersonaCreate, PersonaFile, PersonaFilePatch,
+    PersonaFileWrite, PersonaPatch, PersonaUpdate, PutPersonaFilePatch, PutPersonaFilePatchKind,
     RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretMemberUpdate, SecretSetCreate, SecretSetPatch,
     SecretSetUpdate, SecretText, SecretValue, SecretVariableValue, SecretVariableValueKind, StoredPersonaFile,
     StoredPersonaFileSource, SubscriptionTokenValue, SubscriptionTokenValueKind, SupervisorUpdateLatestStep,
@@ -479,33 +479,6 @@ pub async fn harnesses(command: HarnessCommand) -> Result<()> {
             })
             .await?,
         ),
-        HarnessCommand::ListPins => print_json(
-            &crate::list_pages::read(&format!("{endpoint}/v1/harnesses/pins"), async |after| {
-                client
-                    .harness_catalog_list_pins(after, None, None, None, None, None)
-                    .await
-            })
-            .await?,
-        ),
-        HarnessCommand::Pin { harness: name, version } => {
-            let body = HarnessPinCreate {
-                harness: harness(&name)?,
-                harness_version: version
-                    .clone()
-                    .try_into()
-                    .map_err(|error| anyhow!("{version:?} is not a harness version: {error}"))?,
-            };
-            print_json(&shown(client.harness_catalog_pin(&body).await, || {
-                format!("{endpoint}/v1/harnesses/pins")
-            })?)
-        }
-        HarnessCommand::Unpin { harness: name } => {
-            answered(client.harness_catalog_unpin(harness(&name)?).await, || {
-                format!("{endpoint}/v1/harnesses/pins/{name}")
-            })?;
-            eprintln!("unpinned {name}");
-            Ok(())
-        }
     }
 }
 

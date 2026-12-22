@@ -5,13 +5,12 @@ use crate::api::types::{
 };
 use crate::api::types::{
     ConfigSecret, ConfigSecretSet, ConfigSecretValue, ConfigSecretVariable, ConfigSecretVariableKind,
-    ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName,
-    EffectiveHarnessVersion, EntityId, EnvironmentVariableName, HarnessPinCreate, Host, HostState, PersonaApi93,
-    PersonaFile, PersonaFilePath, PersonaRead, SecretKey, SecretMemberUpdate, SecretName, SecretSet, SecretValue,
-    SecretValueSource, SecretVariableUpdate, SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind,
-    SessionLifecycleTimeouts, Sha256Digest, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind,
-    SubscriptionTokenValue, SubscriptionTokenValueKind, TenantConfig, TenantConfigApply, TenantConfigPlanRequest,
-    Trigger, TriggerSource,
+    ConfigSubscriptionToken, ConfigSubscriptionTokenKind, ConfigTrigger, Connector, DisplayName, EntityId,
+    EnvironmentVariableName, Host, HostState, PersonaApi93, PersonaFile, PersonaFilePath, PersonaRead, SecretKey,
+    SecretMemberUpdate, SecretName, SecretSet, SecretValue, SecretValueSource, SecretVariableUpdate,
+    SecretVariableUpdateKind, SecretVariableValue, SecretVariableValueKind, SessionLifecycleTimeouts, Sha256Digest,
+    SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, SubscriptionTokenValue, SubscriptionTokenValueKind,
+    TenantConfig, TenantConfigApply, TenantConfigPlanRequest, Trigger, TriggerSource,
 };
 use crate::api::{Client, ClientInfo, TENANT_CONFIG_SCHEMA};
 use crate::bundle;
@@ -105,7 +104,6 @@ pub struct Live {
     pub personas: Vec<PersonaApi93>,
     pub persona_lifecycles: HashMap<String, SessionLifecycleTimeouts>,
     pub secret_sets: Vec<SecretSet>,
-    pub pins: Vec<EffectiveHarnessVersion>,
     pub hosts: Vec<Host>,
     pub connectors: Vec<Connector>,
     pub triggers: Vec<Trigger>,
@@ -161,17 +159,6 @@ pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
     let endpoint = format!("{}/v1/secret-sets", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
         client.secret_sets_list(after, None, None, None).await
-    })
-    .await?;
-    crate::list_pages::typed(rows, &endpoint)
-}
-
-pub async fn pins(client: &Client) -> Result<Vec<EffectiveHarnessVersion>> {
-    let endpoint = format!("{}/v1/harnesses/pins", client.baseurl());
-    let rows = crate::list_pages::read(&endpoint, async |after| {
-        client
-            .harness_catalog_list_pins(after, None, None, None, None, None)
-            .await
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)
@@ -237,7 +224,6 @@ pub async fn live(client: &Client) -> Result<Live> {
         personas,
         persona_lifecycles,
         secret_sets: secret_sets(client).await?,
-        pins: pins(client).await?,
         hosts: hosts(client).await?,
         connectors: connectors(client).await?,
         triggers: triggers(client).await?,
@@ -756,16 +742,6 @@ pub(crate) fn projected_personas(
         .collect()
 }
 
-pub(crate) fn projected_pins(pins: &[EffectiveHarnessVersion]) -> Vec<HarnessPinCreate> {
-    pins.iter()
-        .filter(|pin| pin.pinned)
-        .map(|pin| HarnessPinCreate {
-            harness: pin.harness.clone(),
-            harness_version: pin.harness_version.clone(),
-        })
-        .collect()
-}
-
 pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
     Ok(TenantConfig {
         schema: None,
@@ -786,7 +762,7 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
             None,
         )?,
         secret_sets: projected_secret_sets(&live.secret_sets, endpoint, for_apply)?,
-        harness_pins: projected_pins(&live.pins),
+        harness_pins: None,
         hosts: starter_hosts(&live.hosts, endpoint)?,
         session_lifecycle: None,
     })
@@ -848,7 +824,6 @@ mod tests {
                 secret_set("7d0f0b8e-0000-4000-8000-000000000002", "github"),
             ],
             persona_lifecycles: std::collections::HashMap::new(),
-            pins: Vec::new(),
             hosts: Vec::new(),
             connectors: Vec::new(),
             triggers: Vec::new(),
@@ -982,7 +957,6 @@ mod tests {
                     "expiresAt": { "env": EXPIRY_VARIABLE }, "valueFrom": { "env": "ANTHROPIC_API_KEY" },
                 }],
             }],
-            "harnessPins": [],
             "hosts": [],
         });
         std::fs::write(&file, document.to_string()).expect("the test config is written");

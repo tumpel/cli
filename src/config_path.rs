@@ -1,9 +1,9 @@
 use crate::api::types::{
     ApiKeyUpdate, ApiKeyUpdateKind, ConfigHost, Connector, CredentialFileUpdate, CredentialFileUpdateKind, DisplayName,
-    EntityId, Harness, HarnessPinCreate, HostLabel, HostLabelsPatch, PersonaApi93, PersonaFilePath, PersonaPatch,
-    PutPersonaFilePatch, PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretKey,
-    SecretMemberUpdate, SecretName, SecretSet, SecretSetPatch, SecretText, SecretVariableUpdate,
-    SecretVariableUpdateKind, SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, Trigger, TriggerPatch,
+    EntityId, HostLabel, HostLabelsPatch, PersonaApi93, PersonaFilePath, PersonaPatch, PutPersonaFilePatch,
+    PutPersonaFilePatchKind, RemovePersonaFilePatch, RemovePersonaFilePatchKind, SecretKey, SecretMemberUpdate,
+    SecretName, SecretSet, SecretSetPatch, SecretText, SecretVariableUpdate, SecretVariableUpdateKind,
+    SubscriptionTokenUpdate, SubscriptionTokenUpdateKind, Trigger, TriggerPatch,
 };
 use crate::api::{Client, ContainsUnrecognised};
 use crate::resources::read_stdin;
@@ -52,13 +52,6 @@ enum SecretSetField {
 }
 
 #[derive(Debug, PartialEq)]
-enum PinField {
-    Whole,
-    Harness,
-    HarnessVersion,
-}
-
-#[derive(Debug, PartialEq)]
 enum HostField {
     Whole,
     HostId,
@@ -80,7 +73,6 @@ enum TriggerField {
 enum Target {
     Persona(String, PersonaField),
     SecretSet(String, SecretSetField),
-    HarnessPin(String, PinField),
     Host(String, HostField),
     Trigger(String, TriggerField),
 }
@@ -110,8 +102,6 @@ enum Write {
     SecretSet(EntityId, SecretSetPatch),
     RemoveMember(EntityId, SecretName),
     DeleteSecretSet(EntityId),
-    Pin(HarnessPinCreate),
-    Unpin(Harness),
     Host(EntityId, HostLabelsPatch),
     Trigger(EntityId, TriggerPatch),
     DeleteTrigger(EntityId),
@@ -176,15 +166,6 @@ fn secret_set_field(rest: &[&str]) -> Option<SecretSetField> {
     })
 }
 
-fn pin_field(rest: &[&str]) -> Option<PinField> {
-    Some(match rest {
-        [] => PinField::Whole,
-        ["harness"] => PinField::Harness,
-        ["harnessVersion"] => PinField::HarnessVersion,
-        _ => return None,
-    })
-}
-
 fn host_field(rest: &[&str]) -> Option<HostField> {
     Some(match rest {
         [] => HostField::Whole,
@@ -211,7 +192,6 @@ fn trigger_field(rest: &[&str]) -> Option<TriggerField> {
 enum Collection {
     Personas,
     SecretSets,
-    HarnessPins,
     Hosts,
     Triggers,
 }
@@ -222,7 +202,6 @@ fn target(path: &str) -> Result<Option<(Collection, Vec<String>)>> {
         None => return Ok(None),
         Some("personas") => Collection::Personas,
         Some("secretSets") => Collection::SecretSets,
-        Some("harnessPins") => Collection::HarnessPins,
         Some("hosts") => Collection::Hosts,
         Some("triggers") => Collection::Triggers,
         Some(_) => return Err(missing(path)),
@@ -237,13 +216,14 @@ fn write_target(path: &str) -> Result<Target> {
         match collection {
             Collection::Personas => persona_field(&rest).map(|field| Target::Persona(name.clone(), field)),
             Collection::SecretSets => secret_set_field(&rest).map(|field| Target::SecretSet(name.clone(), field)),
-            Collection::HarnessPins => pin_field(&rest).map(|field| Target::HarnessPin(name.clone(), field)),
             Collection::Hosts => host_field(&rest).map(|field| Target::Host(name.clone(), field)),
             Collection::Triggers => trigger_field(&rest).map(|field| Target::Trigger(name.clone(), field)),
         }
     });
     target.ok_or_else(|| {
-        anyhow!("{path} is not a field of a persona, secret set, harness pin, host or trigger; tumpel config get / prints every field")
+        anyhow!(
+            "{path} is not a field of a persona, secret set, host or trigger; tumpel config get / prints every field"
+        )
     })
 }
 
@@ -632,24 +612,6 @@ fn secret_set_write(set: &SecretSet, path: &str, field: SecretSetField, edit: Ed
     })
 }
 
-fn pin_write(path: &str, harness: &str, field: PinField, edit: Edit) -> Result<Write> {
-    let harness: Harness = harness
-        .parse()
-        .map_err(|error| anyhow!("{harness:?} is not a harness; tumpel harness list names them ({error})"))?;
-    Ok(match (field, edit) {
-        (PinField::HarnessVersion, Edit::Set(raw)) => Write::Pin(HarnessPinCreate {
-            harness,
-            harness_version: value(path, &raw)?,
-        }),
-        (PinField::Whole, Edit::Delete) => Write::Unpin(harness),
-        (PinField::Harness, Edit::Set(_)) => {
-            bail!("{path} names the pin itself; pin another harness at /harnessPins/<harness>/harnessVersion")
-        }
-        (PinField::Harness | PinField::HarnessVersion, Edit::Delete) => return Err(required(path)),
-        (PinField::Whole, Edit::Set(_)) => return Err(container(path)),
-    })
-}
-
 fn host_write(host: &ConfigHost, path: &str, field: HostField, edit: Edit) -> Result<Write> {
     let host_id = &host.host_id;
     let id = host.host_id.clone();
@@ -786,7 +748,6 @@ async fn plan(client: &Client, path: &str, request: Request, endpoint: &str) -> 
             let sets = config::secret_sets(client).await?;
             secret_set_write(secret_set(&sets, &name)?, path, field, edit, endpoint)
         }
-        (Target::HarnessPin(harness, field), edit) => pin_write(path, &harness, field, edit),
         (Target::Host(name, field), edit) => {
             let host = config::host(client, &parsed("hostId", &name)?).await?;
             let hosts = config::starter_hosts(&[host], endpoint)?;
@@ -855,17 +816,6 @@ async fn written(client: &Client, endpoint: &str, write: Write) -> Result<()> {
             eprintln!("deleted secret set {}", id.as_str());
             Ok(())
         }
-        Write::Pin(body) => print_json(&shown(client.harness_catalog_pin(&body).await, || {
-            format!("{endpoint}/v1/harnesses/pins")
-        })?),
-        Write::Unpin(harness) => {
-            let name = harness.to_string();
-            answered(client.harness_catalog_unpin(harness).await, || {
-                format!("{endpoint}/v1/harnesses/pins/{name}")
-            })?;
-            eprintln!("unpinned {name}");
-            Ok(())
-        }
         Write::Host(id, body) => print_json(&shown(client.hosts_patch_labels(&id, &body).await, || {
             format!("{endpoint}/v1/hosts/{}/labels", id.as_str())
         })?),
@@ -885,7 +835,7 @@ async fn written(client: &Client, endpoint: &str, write: Write) -> Result<()> {
 fn entry_key(entry: &Value) -> Option<&str> {
     match entry {
         Value::String(text) => Some(text),
-        Value::Object(fields) => ["name", "harness", "hostId", "path"]
+        Value::Object(fields) => ["name", "hostId", "path"]
             .iter()
             .find_map(|key| fields.get(*key)?.as_str()),
         _ => None,
@@ -1016,13 +966,6 @@ async fn read_collection(
             })?;
             serde_json::to_value(config::projected_secret_sets(rows, endpoint, false)?)?
         }
-        Collection::HarnessPins => {
-            let rows = config::projected_pins(&config::pins(client).await?);
-            let rows = selected(&rows, path, name, |rows, name| {
-                rows.iter().find(|row| row.harness.to_string() == name)
-            })?;
-            serde_json::to_value(rows)?
-        }
         Collection::Hosts => {
             let hosts = if let Some(name) = name.filter(|name| name.parse::<usize>().is_err()) {
                 vec![config::host(client, &parsed("hostId", name)?).await?]
@@ -1142,7 +1085,6 @@ mod tests {
                 "files": [{ "path": ".claude/settings.json", "from": "persona-files/reviewer/.claude/settings.json" }],
                 "connectorNames": ["github"],
             }],
-            "harnessPins": [{ "harness": "ClaudeCode", "harnessVersion": "2.1.0" }],
             "hosts": [{ "hostId": "h1", "labels": ["gpu"] }],
         });
         assert_eq!(
@@ -1153,15 +1095,6 @@ mod tests {
             )
             .unwrap(),
             &json!("persona-files/reviewer/.claude/settings.json")
-        );
-        assert_eq!(
-            located(
-                &document,
-                "/harnessPins/ClaudeCode/harnessVersion",
-                &segments("/harnessPins/ClaudeCode/harnessVersion").unwrap()
-            )
-            .unwrap(),
-            &json!("2.1.0")
         );
         assert_eq!(
             located(
