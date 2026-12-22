@@ -1,6 +1,6 @@
 {
   "name": "tumpel-cli",
-  "onCreateCommand": "installer=$(mktemp) && trap 'rm -f \"$installer\"' EXIT && curl -sSf -o \"$installer\" https://just.systems/install.sh && bash \"$installer\" --tag 1.59.0 --to \"$HOME/.cargo/bin\" && cargo fetch --locked",
+  "onCreateCommand": "curl -sSfL \"https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-$(uname -m)-unknown-linux-musl.tar.gz\" | tar -xz -C \"$HOME/.cargo/bin\" just && cargo fetch --locked",
   "customizations": {
     "tumpel": {
       "prebuild": {
