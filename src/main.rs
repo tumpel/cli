@@ -947,6 +947,14 @@ enum SessionCommand {
         /// The tags, such as team:payments, up to 16.
         tags: Vec<String>,
     },
+    #[command(about = "Archive or replace tags on up to 50 sessions in one request")]
+    BulkEdit {
+        #[arg(
+            long,
+            help = "JSON file with sessionIds and an edit of kind Archive or SetTags; SetTags takes tags"
+        )]
+        file: PathBuf,
+    },
     /// Add and remove tags of a session; every other tag stays.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["add", "remove"])))]
     PatchTags {

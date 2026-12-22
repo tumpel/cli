@@ -81,7 +81,12 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     let answers = [&sessions[..50], &sessions[50..100], &sessions[100..]]
         .into_iter()
         .map(Value::from)
-        .chain(sessions.iter().cloned())
+        .chain(sessions.chunks(50).map(|chunk| {
+            let results = chunk.iter().map(|session| {
+                json!({"kind": "Edited", "sessionId": session["sessionId"], "session": session})
+            }).collect::<Vec<_>>();
+            json!({"results": results})
+        }))
         .map(|body| {
             let body = body.to_string();
             format!(
@@ -110,8 +115,7 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     .unwrap();
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(output.status.code(), Some(0));
-    let archives =
-        (1..=100).map(|number| format!("POST /v1/sessions/00000000-0000-4000-8000-{number:012}/archive HTTP/1.1"));
+    let archives = ["POST /v1/sessions/bulk-edit HTTP/1.1"; 2].map(str::to_string);
     assert_eq!(
         served.await.unwrap(),
         [
