@@ -1562,7 +1562,6 @@ async fn config_init_leaves_the_tenant_timeouts_out_on_tenant_api_93_and_reads_a
         ok("[]"),
         ok("[]"),
         ok("[]"),
-        ok("[]"),
         not_found("GET"),
     ])
     .await;
