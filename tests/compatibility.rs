@@ -143,11 +143,9 @@ async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_
                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
         "createdAt": 2, "updatedAt": 2
     });
-    let mut wire = waiting.clone();
-    wire["prebuildLayer"] = json!({"layer": "Prebuild", "prebuildId": ID, "layerDigest": "d".repeat(64)});
     let stdout = http(
         &["session", "get", ID],
-        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &wire)],
+        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &waiting)],
         0,
         false,
         &format!("{ID}\n"),
@@ -1747,4 +1745,452 @@ async fn persona_get_prints_a_persona_with_an_unreadable_resolved_lifecycle_with
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), persona);
+}
+
+const REPOSITORY: &str = "https%3A%2F%2Fgithub.com%2Fexample%2Fproject";
+
+fn prebuild_configuration(status: Value) -> Value {
+    json!({
+        "prebuildConfigurationId": ID, "repository": "https://github.com/example/project", "branch": "main",
+        "secretSetIds": [OTHER_ID], "automaticBuilds": true, "rebuildOnBaseImageChange": false,
+        "status": status, "principalId": ID, "onboardedAt": "2026-12-22T00:00:00Z", "createdAt": 1, "updatedAt": 2
+    })
+}
+
+#[tokio::test]
+async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_task_6_schema() {
+    let pending = prebuild_configuration(json!({"state": "Pending", "prebuildId": null}));
+    let failing = prebuild_configuration(json!({
+        "state": "Failing", "reason": "BuildFailed", "detail": "npm ci exited with code 1",
+        "failedKey": {"inputDigest": "a".repeat(64), "guestImageDigest": "b".repeat(64)}, "failedBuilds": 2
+    }));
+    let active = prebuild_configuration(json!({"state": "Active", "prebuildId": THIRD_ID}));
+    let stdout = http(
+        &[
+            "prebuild-configuration",
+            "create",
+            "--repository",
+            "https://github.com/example/project",
+            "--branch",
+            "main",
+            "--secret-set-id",
+            OTHER_ID,
+            "--automatic-builds",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/prebuild-configurations HTTP/1.1 {{"automaticBuilds":true,"branch":"main","rebuildOnBaseImageChange":false,"repository":"https://github.com/example/project","secretSetIds":["{OTHER_ID}"]}}"#
+            ),
+            &pending,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), pending);
+    let stdout = http(
+        &[
+            "prebuild-configuration",
+            "list",
+            "--repository",
+            "https://github.com/example/project",
+        ],
+        &[(
+            &format!("GET /v1/prebuild-configurations?repository={REPOSITORY} HTTP/1.1"),
+            &json!({"items": [failing], "nextCursor": null}),
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), json!([failing]));
+    let stdout = http(
+        &["prebuild-configuration", "get", ID],
+        &[(&format!("GET /v1/prebuild-configurations/{ID} HTTP/1.1"), &failing)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), failing);
+    let stdout = http(
+        &[
+            "prebuild-configuration",
+            "update",
+            ID,
+            "--no-secret-sets",
+            "--rebuild-on-base-image-change",
+            "true",
+        ],
+        &[(
+            &format!(
+                r#"PATCH /v1/prebuild-configurations/{ID} HTTP/1.1 {{"rebuildOnBaseImageChange":true,"secretSetIds":[]}}"#
+            ),
+            &failing,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), failing);
+    let stdout = http(
+        &["prebuild-configuration", "set-status", ID, "--status", "Active"],
+        &[(
+            &format!(r#"PUT /v1/prebuild-configurations/{ID}/status HTTP/1.1 {{"status":"Active"}}"#),
+            &active,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), active);
+}
+
+#[tokio::test]
+async fn prebuild_configuration_delete_reports_the_offboarded_configuration() {
+    let (endpoint, served) =
+        support::serve(vec!["HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_string()]).await;
+    let directory = tempfile::tempdir().unwrap();
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &["prebuild-configuration", "delete", ID],
+        0,
+        false,
+        &format!("deleted prebuild configuration {ID}\n"),
+    )
+    .await;
+    assert_eq!(stdout, "");
+    assert_eq!(
+        served.await.unwrap(),
+        [format!("DELETE /v1/prebuild-configurations/{ID} HTTP/1.1")]
+    );
+}
+
+#[tokio::test]
+async fn prebuild_settings_get_and_set_speak_the_task_6_schema() {
+    let defaults = json!({"failureLimit": 10, "keptBaseImages": 3, "maxSecretSets": 100});
+    let stdout = http(
+        &["prebuild-settings", "get"],
+        &[("GET /v1/prebuild-settings HTTP/1.1", &defaults)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), defaults);
+    let changed = json!({"failureLimit": 2, "keptBaseImages": 3, "maxSecretSets": 0});
+    let stdout = http(
+        &[
+            "prebuild-settings",
+            "set",
+            "--failure-limit",
+            "2",
+            "--max-secret-sets",
+            "0",
+        ],
+        &[(
+            r#"PATCH /v1/prebuild-settings HTTP/1.1 {"failureLimit":2,"maxSecretSets":0}"#,
+            &changed,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), changed);
+}
+
+#[tokio::test]
+async fn prebuild_list_get_failure_and_preview_speak_the_task_6_schema() {
+    let prebuild = json!({
+        "prebuildId": THIRD_ID, "tenantId": ID, "prebuildConfigurationId": ID,
+        "repository": "https://github.com/example/project", "branch": "main", "headSha": "c".repeat(40),
+        "key": {"inputDigest": "a".repeat(64), "guestImageDigest": "b".repeat(64)},
+        "status": {"state": "Done", "layerDigest": "d".repeat(64), "layerSizeBytes": 1024,
+                   "finishedAt": "2026-12-22T00:10:00Z"},
+        "startedBy": {"kind": "Onboarding", "principalId": ID}, "startedAt": "2026-12-22T00:00:00Z",
+        "logUrl": "https://example.com/log", "createdAt": 1, "updatedAt": 2
+    });
+    let stdout = http(
+        &[
+            "prebuild",
+            "list",
+            "--repository",
+            "https://github.com/example/project",
+            "--state",
+            "Done",
+        ],
+        &[(
+            &format!("GET /v1/prebuilds?repository={REPOSITORY}&state=Done HTTP/1.1"),
+            &json!({"items": [prebuild], "nextCursor": null}),
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), json!([prebuild]));
+    let stdout = http(
+        &["prebuild", "get", THIRD_ID],
+        &[(&format!("GET /v1/prebuilds/{THIRD_ID} HTTP/1.1"), &prebuild)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), prebuild);
+    let failure = json!({"prebuildId": THIRD_ID, "tenantId": ID, "phase": "Build",
+                         "detail": "npm ci exited with code 1", "fix": "Fix the lockfile", "createdAt": 3});
+    let stdout = http(
+        &["prebuild", "failure", THIRD_ID],
+        &[(&format!("GET /v1/prebuilds/{THIRD_ID}/failure HTTP/1.1"), &failure)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), failure);
+    let preview = json!({
+        "repository": "https://github.com/example/project", "configSource": "RepositoryFile", "commands": [],
+        "containerEnv": {}, "branch": "release", "inputDigest": "a".repeat(64), "findings": [],
+        "keyFiles": ["package-lock.json"]
+    });
+    let stdout = http(
+        &[
+            "prebuild",
+            "preview",
+            "--repository",
+            "https://github.com/example/project",
+            "--branch",
+            "release",
+        ],
+        &[(
+            r#"POST /v1/prebuilds/preview HTTP/1.1 {"branch":"release","repository":"https://github.com/example/project","source":"RepositoryFile"}"#,
+            &preview,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), preview);
+}
+
+#[tokio::test]
+async fn prebuild_template_list_get_and_open_pull_request_speak_the_task_6_schema() {
+    let stdout = http(
+        &["prebuild-template", "list"],
+        &[(
+            "GET /v1/prebuild-templates HTTP/1.1",
+            &json!({"items": [], "nextCursor": null}),
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), json!([]));
+    let version = json!({
+        "prebuildTemplateId": "npm", "prebuildTemplateVersion": 1, "summary": "Node with npm",
+        "installs": [], "toolchains": [], "digest": "e".repeat(64), "devcontainer": "{}"
+    });
+    let stdout = http(
+        &["prebuild-template", "get", "--template", "npm", "--version", "1"],
+        &[("GET /v1/prebuild-templates/npm/versions/1 HTTP/1.1", &version)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), version);
+    let pull_request = json!({
+        "repository": "https://github.com/example/project", "branch": "tumpel/prebuild-setup-0123456789abcdef",
+        "baseBranch": "release", "pullRequestNumber": 7, "url": "https://github.com/example/project/pull/7",
+        "state": "Open"
+    });
+    let stdout = http(
+        &[
+            "prebuild-template",
+            "open-pull-request",
+            "--repository",
+            "https://github.com/example/project",
+            "--template",
+            "npm",
+            "--version",
+            "1",
+            "--branch",
+            "release",
+        ],
+        &[(
+            r#"POST /v1/prebuild-templates/pull-request HTTP/1.1 {"branch":"release","prebuildTemplateId":"npm","prebuildTemplateVersion":1,"replace":false,"repository":"https://github.com/example/project"}"#,
+            &pull_request,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), pull_request);
+}
+
+fn started_session() -> Value {
+    let turn = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
+                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
+    json!({
+        "session": {
+            "state": "Queued", "sessionId": ID, "tenantId": ID, "principalId": ID,
+            "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
+            "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
+            "startedBy": {"kind": "Person", "principalId": ID},
+            "repository": "https://github.com/example/project", "boxRetention": "Warm",
+            "lastTurnId": ID, "lastTurnAt": "2026-12-22T00:00:00Z", "lastTurnState": "Offered",
+            "lastTurn": turn, "createdAt": 1, "updatedAt": 1
+        },
+        "turn": turn
+    })
+}
+
+#[tokio::test]
+async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
+    let started = started_session();
+    let stdout = http(
+        &[
+            "session",
+            "start",
+            "--repository",
+            "https://github.com/example/project",
+            "--model",
+            "test-model",
+            "--persona-id",
+            ID,
+            "--prompt",
+            "Review",
+            "--no-prebuild",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/sessions HTTP/1.1 {{"model":"test-model","noPrebuild":true,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+            ),
+            &started,
+        )],
+        0,
+        false,
+        &format!("{ID}\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+    let stdout = http(
+        &[
+            "session",
+            "start-from-issue",
+            "--owner",
+            "example",
+            "--name",
+            "project",
+            "--issue-number",
+            "7",
+            "--model",
+            "test-model",
+            "--persona-id",
+            ID,
+            "--no-prebuild",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
+            ),
+            &started,
+        )],
+        0,
+        false,
+        &format!("{ID}\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+    let stdout = http(
+        &[
+            "session",
+            "start",
+            "--repository",
+            "https://github.com/example/project",
+            "--model",
+            "test-model",
+            "--persona-id",
+            ID,
+            "--prompt",
+            "Review",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/sessions HTTP/1.1 {{"model":"test-model","personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+            ),
+            &started,
+        )],
+        0,
+        false,
+        &format!("{ID}\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+}
+
+#[tokio::test]
+async fn session_start_prints_the_detail_and_fix_of_a_prebuild_failing_refusal() {
+    let problem = json!({"code": "PrebuildFailing", "title": "Prebuild failing",
+                         "detail": "The prebuild of https://github.com/example/project failed: npm ci exited with code 1",
+                         "fix": "Fix the build and set the configuration Active, or start with noPrebuild"});
+    let response = format!(
+        "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{problem}",
+        problem.to_string().len()
+    );
+    let (endpoint, served) = support::serve(vec![response]).await;
+    let directory = tempfile::tempdir().unwrap();
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &[
+            "session",
+            "start",
+            "--repository",
+            "https://github.com/example/project",
+            "--model",
+            "test-model",
+            "--persona-id",
+            ID,
+            "--prompt",
+            "Review",
+        ],
+        1,
+        false,
+        "tumpel: Prebuild failing: The prebuild of https://github.com/example/project failed: npm ci exited with code 1. Fix the build and set the configuration Active, or start with noPrebuild\n",
+    )
+    .await;
+    assert_eq!(stdout, "");
+    assert_eq!(served.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn session_get_prints_a_prebuild_hit_miss_and_none_without_the_update_message() {
+    for layer in [
+        json!({"layer": "Hit", "prebuildId": THIRD_ID, "layerDigest": "d".repeat(64)}),
+        json!({"layer": "Miss", "prebuildId": THIRD_ID, "layerDigest": "d".repeat(64), "inputDigest": "a".repeat(64)}),
+        json!({"layer": "None", "reason": "NoPrebuildRequested", "detail": "The session was started without a prebuild"}),
+    ] {
+        let mut session = started_session()["session"].clone();
+        session["prebuildLayer"] = layer;
+        let stdout = http(
+            &["session", "get", ID],
+            &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &session)],
+            0,
+            false,
+            &format!("{ID}\n"),
+        )
+        .await;
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), session);
+    }
 }
