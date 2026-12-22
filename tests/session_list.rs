@@ -81,7 +81,12 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     let answers = [&sessions[..50], &sessions[50..100], &sessions[100..]]
         .into_iter()
         .map(Value::from)
-        .chain(sessions.iter().cloned())
+        .chain(sessions.chunks(50).map(|chunk| {
+            let results = chunk.iter().map(|session| {
+                json!({"kind": "Edited", "sessionId": session["sessionId"], "session": session})
+            }).collect::<Vec<_>>();
+            json!({"results": results})
+        }))
         .map(|body| {
             let body = body.to_string();
             format!(
@@ -110,8 +115,13 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
     .unwrap();
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(output.status.code(), Some(0));
-    let archives =
-        (1..=100).map(|number| format!("POST /v1/sessions/00000000-0000-4000-8000-{number:012}/archive HTTP/1.1"));
+    let archives = sessions.chunks(50).map(|chunk| {
+        let ids = chunk.iter().map(|session| &session["sessionId"]).collect::<Vec<_>>();
+        format!(
+            r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"edit":{{"kind":"Archive"}},"sessionIds":{}}}"#,
+            json!(ids)
+        )
+    });
     assert_eq!(
         served.await.unwrap(),
         [
@@ -128,6 +138,62 @@ async fn session_archive_by_state_reads_an_exact_multiple_of_fifty_until_an_empt
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         Value::from(sessions)
     );
+}
+
+#[tokio::test]
+async fn session_archive_reports_the_first_batch_when_the_second_is_rate_limited() {
+    let sessions: Vec<Value> = (1..=51).map(session).collect();
+    let mut results = sessions[..50]
+        .iter()
+        .map(|session| json!({"kind": "Edited", "sessionId": session["sessionId"], "session": session}))
+        .collect::<Vec<_>>();
+    results[49] = json!({"kind": "Refused", "sessionId": sessions[49]["sessionId"], "problem": {
+        "code": "SessionNotStopped", "title": "Session not stopped", "detail": "the session is Running",
+        "fix": "Wait until it reads Idle"
+    }});
+    let limited = json!({
+        "code": "RateLimited", "title": "Too many writes", "detail": "the tenant spent its writes",
+        "fix": "Try again in a minute"
+    });
+    let answers = [("200 OK", json!({"results": results})), ("429 Too Many Requests", limited)]
+        .map(|(status, body)| {
+            let body = body.to_string();
+            format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .to_vec();
+    let (endpoint, served) = support::serve(answers).await;
+    let directory = tempfile::tempdir().unwrap();
+    let credentials = directory.path().join("env");
+    std::fs::write(&credentials, "TUMPEL_TOKEN=scenario-credential\n").unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_tumpel"))
+            .env_clear()
+            .env("TUMPEL_ENDPOINT", &endpoint)
+            .env("TUMPEL_ENV_FILE", credentials)
+            .current_dir(directory.path())
+            .args(["session", "archive"])
+            .args(sessions.iter().map(|session| session["sessionId"].as_str().unwrap()))
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("CLI scenario timed out")
+    .unwrap();
+    assert_eq!(served.await.unwrap().len(), 2);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        Value::from(&sessions[..49])
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "session 00000000-0000-4000-8000-000000000050: Session not stopped: the session is Running. Wait until it reads Idle\n\
+         tumpel: Too many writes: the tenant spent its writes. Try again in a minute\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
 }
 
 #[tokio::test]

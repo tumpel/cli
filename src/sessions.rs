@@ -1,16 +1,19 @@
 use crate::api::types::{
-    BoxRetention, EntityId, Harness, Session, SessionStart, SessionStartFromIssue, SessionState, SessionTag,
-    SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason, TurnSend,
+    BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionChange, BulkSessionEdit,
+    BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
+    SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason,
+    TurnSend,
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
-    answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SessionStartArgs,
-    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
+    answered, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs, SnapshotCommand,
+    TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -18,6 +21,7 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const PAGE_LINES: NonZeroU32 = NonZeroU32::new(1000).expect("1000 is not zero");
 const PAGE_SESSIONS: NonZeroU32 = NonZeroU32::new(50).expect("50 is not zero");
+const BULK_SESSION_LIMIT: usize = 50;
 
 pub(crate) fn parsed<T>(flag: &str, value: &str) -> Result<T>
 where
@@ -115,6 +119,33 @@ async fn patch_tags(
     print_json(&shown(outcome, || format!("{endpoint}/v1/sessions/{session_id}/tags"))?)
 }
 
+async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
+    let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
+    let result = answered(client.sessions_bulk_edit(&body).await, || {
+        format!("{endpoint}/v1/sessions/bulk-edit")
+    })?;
+    print_json(&result)?;
+    if result
+        .results
+        .iter()
+        .any(|row| matches!(row, BulkOutcome::Unrecognised(_)))
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    let refused = result
+        .results
+        .iter()
+        .filter(|row| matches!(row, BulkOutcome::EditRefused(_)))
+        .count();
+    if refused > 0 {
+        bail!(
+            "{refused} of {} sessions were refused. Read the refusal for each session.",
+            result.results.len()
+        );
+    }
+    Ok(())
+}
+
 pub async fn session(command: SessionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
@@ -151,6 +182,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             })?)
         }
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
+        SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
             session_id,
             add,
@@ -505,6 +537,33 @@ pub async fn snapshot(command: SnapshotCommand) -> Result<()> {
     }
 }
 
+async fn filtered_sessions(
+    client: &Client,
+    endpoint: &str,
+    state: Option<String>,
+    last_turn_before: Option<String>,
+) -> Result<Vec<EntityId>> {
+    let state = state
+        .map(|value| parsed::<SessionState>("--state", &value))
+        .transpose()?;
+    let before = last_turn_before
+        .map(|value| parsed::<DateTime<FixedOffset>>("--last-turn-before", &value))
+        .transpose()?;
+    session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
+        .await?
+        .0
+        .into_iter()
+        .map(|row| {
+            let state: SessionState =
+                serde_json::from_value(row["state"].clone()).map_err(|_| crate::unrecognised_response(endpoint))?;
+            if state.contains_unrecognised() {
+                return Err(crate::unrecognised_response(endpoint).into());
+            }
+            serde_json::from_value(row["sessionId"].clone()).map_err(|_| crate::unrecognised_response(endpoint).into())
+        })
+        .collect()
+}
+
 async fn archive(
     client: &Client,
     endpoint: &str,
@@ -519,26 +578,7 @@ async fn archive(
         })?);
     }
     let sessions = if session_ids.is_empty() {
-        let state = state
-            .map(|value| parsed::<SessionState>("--state", &value))
-            .transpose()?;
-        let before = last_turn_before
-            .map(|value| parsed::<DateTime<FixedOffset>>("--last-turn-before", &value))
-            .transpose()?;
-        session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
-            .await?
-            .0
-            .into_iter()
-            .map(|row| {
-                let state: SessionState =
-                    serde_json::from_value(row["state"].clone()).map_err(|_| crate::unrecognised_response(endpoint))?;
-                if state.contains_unrecognised() {
-                    return Err(crate::unrecognised_response(endpoint).into());
-                }
-                serde_json::from_value(row["sessionId"].clone())
-                    .map_err(|_| crate::unrecognised_response(endpoint).into())
-            })
-            .collect::<Result<Vec<EntityId>>>()?
+        filtered_sessions(client, endpoint, state, last_turn_before).await?
     } else {
         let mut resolved: HashMap<String, EntityId> = HashMap::new();
         let mut sessions = Vec::new();
@@ -556,24 +596,58 @@ async fn archive(
         }
         sessions
     };
-    let mut archived = Vec::new();
+    let mut seen = HashSet::new();
+    let distinct = sessions
+        .iter()
+        .filter(|&id| seen.insert(id.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut archived = HashMap::new();
     let mut refused = Vec::new();
-    for session in &sessions {
-        match response(client.sessions_archive(session).await, || {
-            format!("{endpoint}/v1/sessions/{}/archive", **session)
-        })? {
-            ApiResponse::Refusal(problem) => {
-                refused.push(format!("session {}: {}", **session, problem_text(&problem)));
+    let mut unrecognised = false;
+    let completed: Result<()> = async {
+        for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
+            let body = BulkSessionEdit {
+                session_ids: chunk.to_vec(),
+                edit: BulkSessionChange::Archive(BulkSessionArchive {
+                    kind: BulkSessionArchiveKind::Archive,
+                }),
+            };
+            let result = answered(client.sessions_bulk_edit(&body).await, || {
+                format!("{endpoint}/v1/sessions/bulk-edit")
+            })?;
+            for outcome in result.results {
+                match outcome {
+                    BulkOutcome::Edited(item) => {
+                        archived.insert(item.session_id.to_string(), item.session);
+                    }
+                    BulkOutcome::EditRefused(item) => {
+                        refused.push(format!("session {}: {}", *item.session_id, problem_text(&item.problem)));
+                    }
+                    BulkOutcome::Unrecognised(_) => unrecognised = true,
+                }
             }
-            outcome => archived.push(outcome.shown()?),
         }
+        Ok(())
     }
-    print_json(&archived)?;
+    .await;
+    let ordered = sessions
+        .iter()
+        .filter_map(|id| archived.get(id.as_str()))
+        .collect::<Vec<_>>();
+    print_json(&ordered)?;
+    if (completed.is_err() || unrecognised) && !refused.is_empty() {
+        eprintln!("{}", refused.join("\n"));
+    }
+    completed?;
+    if unrecognised {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
     if !refused.is_empty() {
         bail!(
             "{} of {} sessions were not archived:\n{}",
             refused.len(),
-            sessions.len(),
+            distinct.len(),
             refused.join("\n")
         );
     }

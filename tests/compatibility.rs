@@ -215,23 +215,16 @@ async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id(
         archived.as_object_mut().unwrap().remove("name");
         archived
     };
+    let bulk = json!({"results": [
+        {"kind": "Edited", "sessionId": OTHER_ID, "session": archived(&named_session())},
+        {"kind": "Edited", "sessionId": THIRD_ID, "session": archived(&calm)}
+    ]});
     let stdout = http(
         &["session", "archive", "wise owl", "calm crow", "Wise Owl"],
         &[
             ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
             ("GET /v1/sessions/calm%20crow HTTP/1.1", &calm),
-            (
-                &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
-                &archived(&named_session()),
-            ),
-            (
-                &format!("POST /v1/sessions/{THIRD_ID}/archive HTTP/1.1"),
-                &archived(&calm),
-            ),
-            (
-                &format!("POST /v1/sessions/{OTHER_ID}/archive HTTP/1.1"),
-                &archived(&named_session()),
-            ),
+            (&format!(r#"POST /v1/sessions/bulk-edit HTTP/1.1 {{"edit":{{"kind":"Archive"}},"sessionIds":["{OTHER_ID}","{THIRD_ID}"]}}"#), &bulk),
         ],
         0,
         false,
