@@ -38,7 +38,7 @@ Pass `--spine-item <URL>` to `tumpel session start` to link the session to a tra
 
 Each session has a `sessionId`, a UUID, and a friendly name of two lower-case words joined by one space, such as `wise owl`. The control plane draws the name at random when the session starts. No two sessions of a tenant that are not archived share a name. An archived session loses its name, and a later session may take it. A session without a name shows its `sessionId` in its place.
 
-`tumpel session list`, `tumpel session get` and `tumpel session start` print the session JSON on stdout and, on stderr, one line per session with its name beside its `sessionId`:
+`tumpel session list`, `tumpel session get`, `tumpel session view` and `tumpel session start` print the session JSON on stdout and, on stderr, one line per session with its name beside its `sessionId`:
 
 ```text
 wise owl (b7b0a2d1-e289-4871-bf74-580468420203)
@@ -49,6 +49,39 @@ Every command that takes a `sessionId` also takes the name. A name matches witho
 ```sh
 tumpel session get "wise owl"
 tumpel turn send "Wise Owl" --prompt "Run the tests"
+```
+
+Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers:
+
+```sh
+tumpel session statuses --tag crew:docs
+tumpel session view "wise owl"
+```
+
+`tumpel session set-wake-triggers` makes a session wait for events, such as the checks of a pull request. Write the triggers to a file:
+
+```json
+{
+  "triggers": [
+    {
+      "source": {
+        "kind": "GitHub",
+        "event": "check_suite",
+        "conditions": [
+          { "field": "action", "values": ["completed"] },
+          { "field": "check_suite.head_sha", "values": ["<sha>"] }
+        ]
+      },
+      "prompt": "The checks ended with {{check_suite.conclusion}}. Read the pull request and act on it."
+    }
+  ]
+}
+```
+
+Set them under a name for the thing the session waits for. The file replaces every trigger the session holds under that name, all or none. An empty `triggers` list removes them:
+
+```sh
+tumpel session set-wake-triggers "wise owl" pr-123 --file triggers.json
 ```
 
 ## Prebuilds

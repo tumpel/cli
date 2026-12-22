@@ -334,6 +334,98 @@ async fn trigger_create_sends_the_session_id_a_name_resolves_to() {
 }
 
 #[tokio::test]
+async fn session_statuses_sends_every_tag_with_every_page() {
+    let status = |session_id: &str, last_turn: Value| {
+        json!({"sessionId": session_id, "label": "wise owl", "state": "Idle", "enteredAt": "2026-11-24T00:00:00Z",
+               "personaId": ID, "repository": "https://github.com/example/project", "tags": ["docs", "nightly"],
+               "lastTurn": last_turn, "waitingTurns": 0})
+    };
+    let newest = status(
+        ID,
+        json!({"state": "Completed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z"}),
+    );
+    let oldest = status(
+        OTHER_ID,
+        json!({"state": "Failed", "turnId": ID, "changedAt": "2026-11-24T00:00:00Z", "reason": "TurnTimedOut"}),
+    );
+    let stdout = http(
+        &["session", "statuses", "--tag", "docs", "--tag", "nightly"],
+        &[
+            (
+                "GET /v1/session-statuses?limit=50&tag=docs&tag=nightly HTTP/1.1",
+                &json!({"items": [newest], "nextCursor": format!("2:{ID}")}),
+            ),
+            (
+                &format!("GET /v1/session-statuses?after=2%3A{ID}&limit=50&tag=docs&tag=nightly HTTP/1.1"),
+                &json!({"items": [oldest], "nextCursor": null}),
+            ),
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), json!([newest, oldest]));
+}
+
+#[tokio::test]
+async fn session_set_wake_triggers_sends_the_whole_file_under_the_wake_name() {
+    let stored = json!({"wakeName": "pr-123", "triggers": [
+        {"triggerId": ID, "tenantId": ID, "principalId": ID, "name": "wake-1", "personaId": ID, "sessionId": OTHER_ID,
+         "source": {"kind": "GitHub", "event": "status", "conditions": [{"field": "state", "values": ["success"]}]},
+         "createdAt": 1, "updatedAt": 1},
+        {"triggerId": OTHER_ID, "tenantId": ID, "principalId": ID, "name": "wake-2", "personaId": ID, "sessionId": OTHER_ID,
+         "source": {"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted", "conditions": []},
+         "createdAt": 1, "updatedAt": 1}
+    ]});
+    let body = stored.to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (endpoint, served) = support::serve(vec![response]).await;
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("triggers.json"),
+        json!({"triggers": [
+            {"prompt": "Read {{sha}}",
+             "source": {"kind": "GitHub", "event": "status", "conditions": [{"field": "state", "values": ["success"]}]}},
+            {"prompt": "Read the answer",
+             "source": {"kind": "Connector", "connectorId": THIRD_ID, "event": "answer.posted", "conditions": []}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let stdout = cli(
+        &endpoint,
+        directory.path(),
+        &[
+            "session",
+            "set-wake-triggers",
+            "wise owl",
+            "pr-123",
+            "--file",
+            "triggers.json",
+        ],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), stored);
+    let github = r#"{"prompt":"Read {{sha}}","source":{"conditions":[{"field":"state","values":["success"]}],"event":"status","kind":"GitHub"}}"#;
+    let connector = format!(
+        r#"{{"prompt":"Read the answer","source":{{"conditions":[],"connectorId":"{THIRD_ID}","event":"answer.posted","kind":"Connector"}}}}"#
+    );
+    assert_eq!(
+        served.await.unwrap(),
+        [format!(
+            r#"PUT /v1/sessions/wise%20owl/wake-triggers/pr-123 HTTP/1.1 {{"triggers":[{github},{connector}]}}"#
+        )]
+    );
+}
+
+#[tokio::test]
 async fn session_transcript_stops_on_a_future_page_form() {
     let stdout = http(
         &["session", "transcript", ID],

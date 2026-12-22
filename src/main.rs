@@ -953,6 +953,27 @@ enum SessionCommand {
         /// The sessionId or name tumpel session list prints.
         session_id: String,
     },
+    /// List what each open session does now, newest first: its state, its latest turn and how many turns wait. Archived sessions are left out.
+    Statuses {
+        /// Only sessions that carry this tag; repeat it to keep sessions that carry every tag named.
+        #[arg(long = "tag", value_name = "TAG")]
+        tag: Vec<String>,
+    },
+    /// Show one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers, without prompts.
+    View {
+        /// The sessionId or name tumpel session list prints.
+        session_id: String,
+    },
+    /// Replace every trigger a session holds under one wake name, all or none. Each trigger sends the session one turn when its event arrives, then deletes itself.
+    SetWakeTriggers {
+        /// The sessionId or name tumpel session list prints.
+        session_id: String,
+        /// Your name for the one thing the session waits for, such as pr-123.
+        wake_name: String,
+        /// The `WakeTriggerSet` JSON file: triggers lists up to 10, each with a source and a prompt; an empty list removes them all.
+        #[arg(long)]
+        file: PathBuf,
+    },
     /// Replace every tag of a session; pass none to clear them.
     SetTags {
         /// The sessionId or name tumpel session list prints.

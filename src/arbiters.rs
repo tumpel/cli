@@ -160,7 +160,8 @@ async fn run_ruling(client: &Client, endpoint: &str, command: RulingCommand) -> 
             if after.is_none() && limit.is_none() {
                 return print_json(&crate::list_pages::read(&url, fetch).await?);
             }
-            let (rows, next_cursor) = crate::list_pages::page(fetch(after.as_ref()).await, &url, true)?;
+            let (rows, next_cursor) =
+                crate::list_pages::page::<_, crate::api::types::ListCursor>(fetch(after.as_ref()).await, &url, true)?;
             print_json(&rows)?;
             if let Some(cursor) = next_cursor {
                 eprintln!("Next cursor {cursor}");

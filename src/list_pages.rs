@@ -1,17 +1,19 @@
-use crate::api::types::{ListCursor, Problem};
+use crate::api::types::Problem;
 use crate::api::{ContainsUnrecognised, Error, ResponseValue};
 use crate::{shown, unrecognised_response};
 use anyhow::Result;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::hash::Hash;
 
-pub async fn read<P>(
+pub async fn read<P, C>(
     endpoint: &str,
-    fetch: impl AsyncFn(Option<&ListCursor>) -> Result<ResponseValue<P>, Error<Problem>>,
+    fetch: impl AsyncFn(Option<&C>) -> Result<ResponseValue<P>, Error<Problem>>,
 ) -> Result<Value>
 where
     P: DeserializeOwned + Serialize + std::fmt::Debug + ContainsUnrecognised,
+    C: DeserializeOwned + Clone + Eq + Hash,
 {
     let mut items = Vec::new();
     let mut after = None;
@@ -29,13 +31,14 @@ where
     }
 }
 
-pub fn page<P>(
+pub fn page<P, C>(
     response: Result<ResponseValue<P>, Error<Problem>>,
     endpoint: &str,
     allow_array: bool,
-) -> Result<(Vec<Value>, Option<ListCursor>)>
+) -> Result<(Vec<Value>, Option<C>)>
 where
     P: DeserializeOwned + Serialize + std::fmt::Debug + ContainsUnrecognised,
+    C: DeserializeOwned,
 {
     let mut legacy = None;
     let response = match response {

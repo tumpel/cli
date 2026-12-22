@@ -2,7 +2,7 @@ use crate::api::types::{
     BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionChange, BulkSessionEdit,
     BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
     SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason,
-    TurnSend,
+    TurnSend, WakeName, WakeTriggerSet,
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
@@ -119,6 +119,40 @@ async fn patch_tags(
     print_json(&shown(outcome, || format!("{endpoint}/v1/sessions/{session_id}/tags"))?)
 }
 
+async fn statuses(client: &Client, endpoint: &str, tag: &[String]) -> Result<()> {
+    let tags = tags("--tag", tag)?;
+    print_json(
+        &crate::list_pages::read(&format!("{endpoint}/v1/session-statuses"), async |after| {
+            client
+                .session_statuses_list(after, PAGE_SESSIONS, (!tags.is_empty()).then_some(&tags))
+                .await
+        })
+        .await?,
+    )
+}
+
+async fn view(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    print_sessions(&shown(client.session_views_read(&session).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}/view")
+    })?)
+}
+
+async fn set_wake_triggers(
+    client: &Client,
+    endpoint: &str,
+    session_id: &str,
+    wake_name: &str,
+    file: &Path,
+) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    let name: WakeName = parsed("wakeName", wake_name)?;
+    let body: WakeTriggerSet = crate::resources::read_json(file, "WakeTriggerSet")?;
+    print_json(&shown(client.wake_triggers_set(&session, &name, &body).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}/wake-triggers/{wake_name}")
+    })?)
+}
+
 async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
     let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
     let result = answered(client.sessions_bulk_edit(&body).await, || {
@@ -181,6 +215,13 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 format!("{endpoint}/v1/sessions/{session_id}")
             })?)
         }
+        SessionCommand::Statuses { tag } => statuses(&client, &endpoint, &tag).await,
+        SessionCommand::View { session_id } => view(&client, &endpoint, &session_id).await,
+        SessionCommand::SetWakeTriggers {
+            session_id,
+            wake_name,
+            file,
+        } => set_wake_triggers(&client, &endpoint, &session_id, &wake_name, &file).await,
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
         SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
@@ -218,20 +259,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             last_turn_before,
         } => archive(&client, &endpoint, &session_ids, state, last_turn_before).await,
         SessionCommand::Delete { session_id } => delete(&client, &endpoint, &session_id).await,
-        SessionCommand::Handovers { session_id } => {
-            let session = id("sessionId", &session_id)?;
-            print_json(
-                &crate::list_pages::read(
-                    &format!("{endpoint}/v1/sessions/{session_id}/credential-handovers"),
-                    async |after| {
-                        client
-                            .sessions_list_credential_handovers(&session, after, None, None, None, None)
-                            .await
-                    },
-                )
-                .await?,
-            )
-        }
+        SessionCommand::Handovers { session_id } => handovers(&client, &endpoint, &session_id).await,
         SessionCommand::Transcript { session_id, read } => {
             let session = resolve_session(&client, &endpoint, "sessionId", &session_id).await?;
             print_transcript(&client, &endpoint, session, None, read).await
@@ -435,6 +463,21 @@ fn session_rows_and_cursor(
     let next: Option<crate::api::types::SessionPageCursor> =
         serde_json::from_value(cursor).map_err(|_| crate::unrecognised_response(endpoint))?;
     Ok((rows, next.map(Into::into)))
+}
+
+async fn handovers(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    print_json(
+        &crate::list_pages::read(
+            &format!("{endpoint}/v1/sessions/{session_id}/credential-handovers"),
+            async |after| {
+                client
+                    .sessions_list_credential_handovers(&session, after, None, None, None, None)
+                    .await
+            },
+        )
+        .await?,
+    )
 }
 
 async fn delete(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
