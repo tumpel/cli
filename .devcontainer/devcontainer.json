@@ -1,9 +1,13 @@
 {
   "name": "tumpel-cli",
-  "features": {
-    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {
-      "version": "1.59.0"
+  "onCreateCommand": "installer=$(mktemp) && trap 'rm -f \"$installer\"' EXIT && curl -sSf -o \"$installer\" https://just.systems/install.sh && bash \"$installer\" --tag 1.59.0 --to \"$HOME/.cargo/bin\" && cargo fetch --locked",
+  "customizations": {
+    "tumpel": {
+      "prebuild": {
+        "cacheKey": {
+          "files": ["Cargo.lock", "rust-toolchain.toml", ".devcontainer/devcontainer.json"]
+        }
+      }
     }
-  },
-  "onCreateCommand": "cargo fetch --locked"
+  }
 }
