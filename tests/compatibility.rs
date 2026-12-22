@@ -119,57 +119,42 @@ async fn session_get_reads_a_session_by_name_and_shows_the_name_beside_its_sessi
 }
 
 #[tokio::test]
-async fn a_session_crew_trigger_and_refused_start_that_name_no_model_print_without_the_update_message() {
-    let mut session = named_session();
-    session.as_object_mut().unwrap().remove("model");
+async fn crew_get_prints_a_member_without_a_model_without_the_update_message() {
     let crew = json!({
         "crewId": ID, "tenantId": ID, "name": "web", "foremanPersonaId": ID,
         "members": [{"personaId": ID, "description": "Docs"}],
         "picker": {"kind": "Foreman"}, "createdAt": 1, "updatedAt": 1
     });
-    let trigger = json!({
-        "triggerId": ID, "tenantId": ID, "principalId": ID, "personaId": ID, "name": "review",
-        "prompt": "Review {{sha}}", "source": {"kind": "GitHub", "event": "push", "conditions": []},
-        "createdAt": 1, "updatedAt": 1
-    });
+    let stdout = http(
+        &["crew", "get", ID],
+        &[(&format!("GET /v1/crews/{ID} HTTP/1.1"), &crew)],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), crew);
+}
+
+#[tokio::test]
+async fn events_wait_prints_a_refused_start_without_a_model_without_the_update_message() {
     let refused = json!({
         "event": "StartRefused", "eventId": 1, "tenantId": ID, "createdAt": 1, "operation": "Start",
         "refusal": {"code": "NoHostAvailable", "detail": "No host is online"}, "personaId": ID,
         "caller": {"kind": "Person", "principalId": ID}, "crewTags": []
     });
-    for (args, request, answer, printed, lines) in [
-        (
-            vec!["session", "get", OTHER_ID],
-            format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"),
-            &session,
-            &session,
-            format!("wise owl ({OTHER_ID})\n"),
-        ),
-        (
-            vec!["crew", "get", ID],
-            format!("GET /v1/crews/{ID} HTTP/1.1"),
-            &crew,
-            &crew,
-            String::new(),
-        ),
-        (
-            vec!["trigger", "get", ID],
-            format!("GET /v1/triggers/{ID} HTTP/1.1"),
-            &trigger,
-            &trigger,
-            String::new(),
-        ),
-        (
-            vec!["events", "wait", "--timeout-seconds", "2"],
-            "GET /v1/events HTTP/1.1".to_string(),
+    let stdout = http(
+        &["events", "wait", "--timeout-seconds", "2"],
+        &[(
+            "GET /v1/events HTTP/1.1",
             &json!({"events": [refused], "lastEventId": 1}),
-            &refused,
-            String::new(),
-        ),
-    ] {
-        let stdout = http(&args, &[(&request, answer)], 0, false, &lines).await;
-        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), *printed);
-    }
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), refused);
 }
 
 #[tokio::test]
@@ -740,8 +725,8 @@ async fn trigger_create_sends_an_untargeted_connector_trigger_with_its_repositor
 }
 
 #[tokio::test]
-async fn trigger_create_sends_a_cron_schedule_with_its_time_zone_and_repository() {
-    let request = json!({"model": "test-model", "name": "morning-review", "personaId": ID,
+async fn trigger_create_sends_a_cron_schedule_with_its_time_zone_and_repository_and_without_a_model() {
+    let request = json!({"name": "morning-review", "personaId": ID,
                          "prompt": "Review yesterday",
                          "source": {"kind": "Schedule", "repository": "https://github.com/example/project",
                                     "when": {"expression": "0 7 * * 1-5", "kind": "Cron", "timeZone": "Europe/Amsterdam"}}});
@@ -767,8 +752,6 @@ async fn trigger_create_sends_a_cron_schedule_with_its_time_zone_and_repository(
             "https://github.com/example/project",
             "--persona-id",
             ID,
-            "--model",
-            "test-model",
             "--prompt",
             "Review yesterday",
         ],
@@ -2095,10 +2078,10 @@ async fn prebuild_template_list_get_and_open_pull_request_speak_the_task_6_schem
 }
 
 #[tokio::test]
-async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
+async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_when_asked() {
     let turn = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                       "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
-    let started = json!({
+    let mut started = json!({
         "session": {
             "state": "Queued", "sessionId": ID, "tenantId": ID, "principalId": ID,
             "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
@@ -2171,14 +2154,13 @@ async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), from_issue);
+    started["session"].as_object_mut().unwrap().remove("model");
     let stdout = http(
         &[
             "session",
             "start",
             "--repository",
             "https://github.com/example/project",
-            "--model",
-            "test-model",
             "--persona-id",
             ID,
             "--prompt",
@@ -2186,7 +2168,7 @@ async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
         ],
         &[(
             &format!(
-                r#"POST /v1/sessions HTTP/1.1 {{"model":"test-model","personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+                r#"POST /v1/sessions HTTP/1.1 {{"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
             ),
             &started,
         )],
