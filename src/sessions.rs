@@ -533,6 +533,33 @@ pub async fn snapshot(command: SnapshotCommand) -> Result<()> {
     }
 }
 
+async fn filtered_sessions(
+    client: &Client,
+    endpoint: &str,
+    state: Option<String>,
+    last_turn_before: Option<String>,
+) -> Result<Vec<EntityId>> {
+    let state = state
+        .map(|value| parsed::<SessionState>("--state", &value))
+        .transpose()?;
+    let before = last_turn_before
+        .map(|value| parsed::<DateTime<FixedOffset>>("--last-turn-before", &value))
+        .transpose()?;
+    session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
+        .await?
+        .0
+        .into_iter()
+        .map(|row| {
+            let state: SessionState =
+                serde_json::from_value(row["state"].clone()).map_err(|_| crate::unrecognised_response(endpoint))?;
+            if state.contains_unrecognised() {
+                return Err(crate::unrecognised_response(endpoint).into());
+            }
+            serde_json::from_value(row["sessionId"].clone()).map_err(|_| crate::unrecognised_response(endpoint).into())
+        })
+        .collect()
+}
+
 async fn archive(
     client: &Client,
     endpoint: &str,
@@ -547,26 +574,7 @@ async fn archive(
         })?);
     }
     let sessions = if session_ids.is_empty() {
-        let state = state
-            .map(|value| parsed::<SessionState>("--state", &value))
-            .transpose()?;
-        let before = last_turn_before
-            .map(|value| parsed::<DateTime<FixedOffset>>("--last-turn-before", &value))
-            .transpose()?;
-        session_rows(client, endpoint, None, before.as_ref(), state.as_ref(), &[], None)
-            .await?
-            .0
-            .into_iter()
-            .map(|row| {
-                let state: SessionState =
-                    serde_json::from_value(row["state"].clone()).map_err(|_| crate::unrecognised_response(endpoint))?;
-                if state.contains_unrecognised() {
-                    return Err(crate::unrecognised_response(endpoint).into());
-                }
-                serde_json::from_value(row["sessionId"].clone())
-                    .map_err(|_| crate::unrecognised_response(endpoint).into())
-            })
-            .collect::<Result<Vec<EntityId>>>()?
+        filtered_sessions(client, endpoint, state, last_turn_before).await?
     } else {
         let mut resolved: HashMap<String, EntityId> = HashMap::new();
         let mut sessions = Vec::new();
