@@ -6,8 +6,8 @@ use crate::api::types::{
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
-    answered, print_json, problem_text, response, shown, signed_in, ApiResponse, SessionCommand, SessionStartArgs,
-    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
+    answered, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs, SnapshotCommand,
+    TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
