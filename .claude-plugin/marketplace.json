@@ -6,7 +6,7 @@
     {
       "name": "tumpel",
       "source": "./plugins/tumpel",
-      "description": "Tells Claude when a tumpel turn ends, a session goes idle, a host goes offline or a prebuild finishes"
+      "description": "Tells Claude when a tumpel turn ends, a session goes idle or a host goes offline"
     }
   ]
 }

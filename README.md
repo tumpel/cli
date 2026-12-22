@@ -126,7 +126,7 @@ tumpel ruling outcome <rulingId> --followed --result Succeeded --note "The retry
 
 ## Claude Code plugin
 
-The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle, a host goes offline or a prebuild finishes. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
+The `tumpel` plugin tells Claude Code when a turn ends, a session goes idle or a host goes offline. It runs `tumpel events follow` for the whole session, so install the CLI and sign in first. Add it from Claude Code:
 
 ```text
 /plugin marketplace add tumpel/cli

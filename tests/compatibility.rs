@@ -143,9 +143,11 @@ async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_
                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
         "createdAt": 2, "updatedAt": 2
     });
+    let mut wire = waiting.clone();
+    wire["prebuildLayer"] = json!({"layer": "Prebuild", "prebuildId": ID, "layerDigest": "d".repeat(64)});
     let stdout = http(
         &["session", "get", ID],
-        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &waiting)],
+        &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &wire)],
         0,
         false,
         &format!("{ID}\n"),
@@ -1275,28 +1277,6 @@ async fn secret_set_list_reads_legacy_arrays_and_continues_after_an_unknown_memb
         serde_json::from_str::<Value>(&output).unwrap(),
         json!([first, second, third])
     );
-}
-
-#[tokio::test]
-async fn prebuild_list_keeps_the_repository_filter_when_following_a_cursor() {
-    let output = http(
-        &["prebuild", "list", "--repository", "https://github.com/example/project"],
-        &[
-            (
-                "GET /v1/prebuilds?repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
-                &json!({"items": [], "nextCursor": "next:page"}),
-            ),
-            (
-                "GET /v1/prebuilds?after=next%3Apage&repository=https%3A%2F%2Fgithub.com%2Fexample%2Fproject HTTP/1.1",
-                &json!({"items": [], "nextCursor": null}),
-            ),
-        ],
-        0,
-        false,
-        "",
-    )
-    .await;
-    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
 }
 
 #[tokio::test]

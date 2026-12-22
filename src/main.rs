@@ -15,7 +15,6 @@ mod members;
 mod metrics;
 mod mistral;
 mod openrouter;
-mod prebuilds;
 mod resources;
 mod sessions;
 mod subscriptions;
@@ -196,16 +195,6 @@ enum Command {
     Connection {
         #[command(subcommand)]
         command: ConnectionCommand,
-    },
-    /// Start or read the prebuilds that install a repository's dependencies ahead of its sessions.
-    Prebuild {
-        #[command(subcommand)]
-        command: PrebuildCommand,
-    },
-    /// List and read the devcontainer.json templates, and open a pull request that adds one to a repository.
-    PrebuildTemplate {
-        #[command(subcommand)]
-        command: PrebuildTemplateCommand,
     },
     /// Sign in to a harness and save its credential to a secret set.
     ClaudeSetup {
@@ -946,7 +935,7 @@ enum SessionCommand {
         #[arg(long = "tag", value_name = "TAG")]
         tag: Vec<String>,
     },
-    /// Show one session with the stops of it that failed, the prebuild layer its files start from or why they start without one, and the image its latest turn boots.
+    /// Show one session with the stops of it that failed and the image its latest turn boots.
     Get {
         /// The sessionId or name tumpel session list prints.
         session_id: String,
@@ -1541,88 +1530,6 @@ enum ClaudeSetupCommand {
         /// Read the code from stdin; the code is a secret and is never taken as an argument.
         #[arg(long)]
         stdin: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum PrebuildCommand {
-    /// Start a prebuild of a repository's default branch; a stored or running one with the same key comes back.
-    Start {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// The `personaId` whose secret set's `GITHUB_TOKEN` reads the repository when the GitHub App does not cover it.
-        #[arg(long)]
-        persona_id: String,
-        /// Start a job even when a prebuild with the same key is stored or running.
-        #[arg(long)]
-        rebuild: bool,
-    },
-    /// List the prebuilds of one repository, or of every repository when left out, newest first.
-    List {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: Option<String>,
-    },
-    /// List the newest prebuild of each repository you have prebuilt.
-    ListLatest,
-    /// Show one prebuild.
-    Get {
-        /// The prebuildId tumpel prebuild list prints.
-        prebuild_id: String,
-    },
-    /// Show why a Failed prebuild failed: the phase and its fix.
-    Failure {
-        /// The prebuildId tumpel prebuild list prints.
-        prebuild_id: String,
-    },
-    /// Show what a prebuild would run: the commands in order, containerEnv, the input digest and what a build would refuse.
-    Preview {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// The `personaId` whose secret set's `GITHUB_TOKEN` reads the repository when the GitHub App does not cover it.
-        #[arg(long)]
-        persona_id: String,
-        /// A devcontainer.json to preview in place of the repository's own.
-        #[arg(long)]
-        config: Option<PathBuf>,
-    },
-}
-
-#[derive(Subcommand)]
-enum PrebuildTemplateCommand {
-    /// List every template with its versions, newest first, and the toolchains each version pins.
-    List,
-    /// Show one template version with its devcontainer.json.
-    Get {
-        /// The template, such as `npm`, `rust` or `python`.
-        #[arg(long)]
-        template: String,
-        /// The version tumpel prebuild-template list prints.
-        #[arg(long)]
-        version: String,
-    },
-    /// Open a pull request that adds a template version's devcontainer.json to a repository.
-    OpenPullRequest {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
-        /// The template, such as `npm`, `rust` or `python`.
-        #[arg(long)]
-        template: String,
-        /// The version tumpel prebuild-template list prints.
-        #[arg(long)]
-        version: String,
-        /// Replace the repository's devcontainer.json; without it a repository that holds one is refused.
-        #[arg(long)]
-        replace: bool,
-    },
-    /// Show the template pull request of a repository: Open, Merged or Closed.
-    GetPullRequest {
-        /// The GitHub repository, as `https://github.com/owner/name`.
-        #[arg(long)]
-        repository: String,
     },
 }
 
@@ -2321,8 +2228,6 @@ fn main() -> ExitCode {
             Command::Transcript { command } => sessions::transcript(command).await,
             Command::Snapshot { command } => sessions::snapshot(command).await,
             Command::Metrics { command } => metrics::metrics(command).await,
-            Command::Prebuild { command } => prebuilds::prebuild(command).await,
-            Command::PrebuildTemplate { command } => prebuilds::prebuild_template(command).await,
             Command::ClaudeSetup { command } => claude_setups::claude_setup(command).await,
             Command::Openrouter { command } => openrouter::openrouter(command).await,
             Command::Mistral { command } => mistral::mistral(command).await,
