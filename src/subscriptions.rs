@@ -17,6 +17,7 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
             expires_at,
         } => {
             let body = SubscriptionCreate {
+                crew_id: None,
                 crew_tags: tags("--crew-tag", &crew_tag)?,
                 events: event
                     .iter()
@@ -26,6 +27,7 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
                 goal: parsed("--goal", &goal)?,
                 prompt: parsed("--prompt", &prompt)?,
                 session_id: resolve_session(&client, &credentials.endpoint, "--session-id", &session_id).await?,
+                spine_item: None,
             };
             print_json(&shown(client.subscriptions_create(&body).await, || url)?)
         }
@@ -40,7 +42,7 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
             print_json(
                 &crate::list_pages::read(&url, async |after| {
                     client
-                        .subscriptions_list(after, None, None, None, session.as_ref(), state.clone())
+                        .subscriptions_list(after, None, None, None, None, session.as_ref(), state.clone())
                         .await
                 })
                 .await?,
