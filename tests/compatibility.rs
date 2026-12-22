@@ -1749,22 +1749,14 @@ async fn persona_get_prints_a_persona_with_an_unreadable_resolved_lifecycle_with
 
 const REPOSITORY: &str = "https%3A%2F%2Fgithub.com%2Fexample%2Fproject";
 
-fn prebuild_configuration(status: &Value) -> Value {
-    json!({
-        "prebuildConfigurationId": ID, "repository": "https://github.com/example/project", "branch": "main",
-        "secretSetIds": [OTHER_ID], "automaticBuilds": true, "rebuildOnBaseImageChange": false,
-        "status": status, "principalId": ID, "onboardedAt": "2026-12-22T00:00:00Z", "createdAt": 1, "updatedAt": 2
-    })
-}
-
 #[tokio::test]
 async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_task_6_schema() {
-    let pending = prebuild_configuration(&json!({"state": "Pending", "prebuildId": null}));
-    let failing = prebuild_configuration(&json!({
-        "state": "Failing", "reason": "BuildFailed", "detail": "npm ci exited with code 1",
-        "failedKey": {"inputDigest": "a".repeat(64), "guestImageDigest": "b".repeat(64)}, "failedBuilds": 2
-    }));
-    let active = prebuild_configuration(&json!({"state": "Active", "prebuildId": THIRD_ID}));
+    let pending = json!({
+        "prebuildConfigurationId": ID, "repository": "https://github.com/example/project", "branch": "main",
+        "secretSetIds": [OTHER_ID], "automaticBuilds": true, "rebuildOnBaseImageChange": false,
+        "status": {"state": "Pending", "prebuildId": null},
+        "principalId": ID, "onboardedAt": "2026-12-22T00:00:00Z", "createdAt": 1, "updatedAt": 1
+    });
     let stdout = http(
         &[
             "prebuild-configuration",
@@ -1789,6 +1781,11 @@ async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), pending);
+    let mut failing = pending.clone();
+    failing["status"] = json!({
+        "state": "Failing", "reason": "BuildFailed", "detail": "npm ci exited with code 1",
+        "failedKey": {"inputDigest": "a".repeat(64), "guestImageDigest": "b".repeat(64)}, "failedBuilds": 2
+    });
     let stdout = http(
         &[
             "prebuild-configuration",
@@ -1815,6 +1812,9 @@ async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), failing);
+    let mut updated = failing.clone();
+    updated["secretSetIds"] = json!([]);
+    updated["rebuildOnBaseImageChange"] = json!(true);
     let stdout = http(
         &[
             "prebuild-configuration",
@@ -1828,14 +1828,16 @@ async fn prebuild_configuration_create_list_get_update_and_set_status_speak_the_
             &format!(
                 r#"PATCH /v1/prebuild-configurations/{ID} HTTP/1.1 {{"rebuildOnBaseImageChange":true,"secretSetIds":[]}}"#
             ),
-            &failing,
+            &updated,
         )],
         0,
         false,
         "",
     )
     .await;
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), failing);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), updated);
+    let mut active = updated.clone();
+    active["status"] = json!({"state": "Active", "prebuildId": THIRD_ID});
     let stdout = http(
         &["prebuild-configuration", "set-status", ID, "--status", "Active"],
         &[(
@@ -2038,10 +2040,11 @@ async fn prebuild_template_list_get_and_open_pull_request_speak_the_task_6_schem
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), pull_request);
 }
 
-fn started_session() -> Value {
+#[tokio::test]
+async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
     let turn = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                       "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
-    json!({
+    let started = json!({
         "session": {
             "state": "Queued", "sessionId": ID, "tenantId": ID, "principalId": ID,
             "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
@@ -2052,12 +2055,7 @@ fn started_session() -> Value {
             "lastTurn": turn, "createdAt": 1, "updatedAt": 1
         },
         "turn": turn
-    })
-}
-
-#[tokio::test]
-async fn session_start_and_start_from_issue_send_no_prebuild_only_when_asked() {
-    let started = started_session();
+    });
     let stdout = http(
         &[
             "session",
@@ -2181,14 +2179,14 @@ async fn session_get_prints_a_prebuild_hit_miss_and_none_without_the_update_mess
         json!({"layer": "Miss", "prebuildId": THIRD_ID, "layerDigest": "d".repeat(64), "inputDigest": "a".repeat(64)}),
         json!({"layer": "None", "reason": "NoPrebuildRequested", "detail": "The session was started without a prebuild"}),
     ] {
-        let mut session = started_session()["session"].clone();
+        let mut session = named_session();
         session["prebuildLayer"] = layer;
         let stdout = http(
-            &["session", "get", ID],
-            &[(&format!("GET /v1/sessions/{ID} HTTP/1.1"), &session)],
+            &["session", "get", OTHER_ID],
+            &[(&format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"), &session)],
             0,
             false,
-            &format!("{ID}\n"),
+            &format!("wise owl ({OTHER_ID})\n"),
         )
         .await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), session);

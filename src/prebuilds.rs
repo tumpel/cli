@@ -182,7 +182,9 @@ pub async fn prebuild(command: PrebuildCommand) -> Result<()> {
                         source: PrebuildPreviewOfSuppliedSource::Supplied,
                         repository,
                         branch,
-                        devcontainer: parsed("--config", &text)?,
+                        devcontainer: text.parse().map_err(|error| {
+                            anyhow::anyhow!("{}, the --config file, is not valid: {error}", path.display())
+                        })?,
                     }
                     .into()
                 }
