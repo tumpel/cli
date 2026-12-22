@@ -743,16 +743,15 @@ pub(crate) fn projected_personas(
 }
 
 pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantConfig> {
-    let triggers = if for_apply {
-        starter_triggers(&live.personas, &live.triggers, endpoint)?
-    } else {
-        Vec::new()
-    };
     Ok(TenantConfig {
         schema: None,
-        arbiters: None,
-        crews: None,
-        triggers: (!triggers.is_empty()).then_some(triggers),
+        arbiters: Vec::new(),
+        crews: Vec::new(),
+        triggers: if for_apply {
+            starter_triggers(&live.personas, &live.triggers, endpoint)?
+        } else {
+            Vec::new()
+        },
         personas: projected_personas(
             &live.personas,
             &live.persona_lifecycles,

@@ -147,7 +147,7 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
     discriminate_enums(&mut file, spec)?;
     exclusive_unions(&mut file, spec)?;
     let types = types_module(&mut file)?;
-    keep_empty_lists(types, "TenantConfig")?;
+    keep_empty_lists(types, "TenantConfig", &["harness_pins"])?;
     string_newtypes(types)?;
     unrecognised_predicates(types);
     Ok(prettyplease::unparse(&file))
@@ -305,7 +305,7 @@ fn open_structs(types: &mut [syn::Item], names: &BTreeSet<String>) -> Result<(),
     Ok(())
 }
 
-fn keep_empty_lists(types: &mut [syn::Item], name: &str) -> Result<(), String> {
+fn keep_empty_lists(types: &mut [syn::Item], name: &str, lists: &[&str]) -> Result<(), String> {
     for item in types {
         let syn::Item::Struct(declared) = item else {
             continue;
@@ -314,6 +314,13 @@ fn keep_empty_lists(types: &mut [syn::Item], name: &str) -> Result<(), String> {
             continue;
         }
         for field in &mut declared.fields {
+            if !field
+                .ident
+                .as_ref()
+                .is_some_and(|ident| lists.iter().any(|list| ident == list))
+            {
+                continue;
+            }
             let Some(attribute) = field
                 .attrs
                 .iter_mut()
