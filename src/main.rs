@@ -1162,7 +1162,7 @@ struct TriggerFields {
     /// The `personaId` of every session it starts, or with --session that session's persona; tumpel persona list prints it.
     #[arg(long, required = false, required_unless_present = "given")]
     persona_id: String,
-    /// The model of every session it starts; one the persona's harness runs. Left out, the model in the persona's harness settings applies, then the harness's own default. With --session, name the model that session has.
+    /// The model of every session it starts; one the persona's harness runs. Left out, a session it starts runs the model in the persona's harness settings, then the harness's own default. With --session, name the model that session has, or leave it out when that session has none.
     #[arg(long)]
     model: Option<String>,
     /// The prompt, with `{{field}}` placeholders filled from the event, such as `Review {{pull_request.html_url}}`; with --cron or --at it is sent as written and takes no placeholders, such as `Review yesterday`.
