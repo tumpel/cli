@@ -60,13 +60,13 @@ macro_rules! fields_contain_unrecognised {
 }
 
 macro_rules! unrecognised_union {
-    ($ty:ident, [$($payload:ident),*], [$($unit:ident),*]) => {
+    ($ty:ident, [$($payload:ident),*], [$($unit:ident),*], $unknown:pat => $unrecognised:expr) => {
         impl crate::api::ContainsUnrecognised for $ty {
             fn contains_unrecognised(&self) -> bool {
                 match self {
                     $(Self::$payload(value) => crate::api::ContainsUnrecognised::contains_unrecognised(value),)*
                     $(Self::$unit => false,)*
-                    Self::Unrecognised(..) => true,
+                    Self::Unrecognised($unknown) => $unrecognised,
                 }
             }
         }

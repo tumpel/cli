@@ -777,7 +777,12 @@ fn unrecognised_predicates(types: &mut Vec<syn::Item>) {
                     .partition(|variant| matches!(variant.fields, syn::Fields::Unit));
                 let units = units.iter().map(|variant| &variant.ident);
                 let payloads = payloads.iter().map(|variant| &variant.ident);
-                Some(syn::parse_quote!(unrecognised_union!(#name, [#(#payloads),*], [#(#units),*]);))
+                let unrecognised = if name == "SessionPrebuildLayer" {
+                    quote!(value => value.get("layer").and_then(::serde_json::Value::as_str) != Some("Prebuild"))
+                } else {
+                    quote!(_ => true)
+                };
+                Some(syn::parse_quote!(unrecognised_union!(#name, [#(#payloads),*], [#(#units),*], #unrecognised);))
             }
             _ => None,
         })
