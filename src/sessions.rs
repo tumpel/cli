@@ -13,6 +13,7 @@ use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -118,6 +119,44 @@ async fn patch_tags(
     print_json(&shown(outcome, || format!("{endpoint}/v1/sessions/{session_id}/tags"))?)
 }
 
+async fn get(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    let mut json = shown(client.sessions_get(&session).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}")
+    })?;
+    if let Some(fields) = json.as_object_mut() {
+        fields.remove("prebuildLayer");
+    }
+    print_sessions(&json)
+}
+
+async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
+    let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
+    let result = answered(client.sessions_bulk_edit(&body).await, || {
+        format!("{endpoint}/v1/sessions/bulk-edit")
+    })?;
+    print_json(&result)?;
+    if result
+        .results
+        .iter()
+        .any(|row| matches!(row, BulkOutcome::Unrecognised(_)))
+    {
+        return Err(crate::unrecognised_response(endpoint).into());
+    }
+    let refused = result
+        .results
+        .iter()
+        .filter(|row| matches!(row, BulkOutcome::EditRefused(_)))
+        .count();
+    if refused > 0 {
+        bail!(
+            "{refused} of {} sessions were refused. Read the refusal for each session.",
+            result.results.len()
+        );
+    }
+    Ok(())
+}
+
 pub async fn session(command: SessionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
@@ -146,43 +185,9 @@ pub async fn session(command: SessionCommand) -> Result<()> {
                 format!("{endpoint}/v1/sessions/from-issue")
             })?)
         }
-        SessionCommand::Get { session_id } => {
-            let session = id("sessionId", &session_id)?;
-            let mut json = shown(client.sessions_get(&session).await, || {
-                format!("{endpoint}/v1/sessions/{session_id}")
-            })?;
-            if let Some(fields) = json.as_object_mut() {
-                fields.remove("prebuildLayer");
-            }
-            print_sessions(&json)
-        }
+        SessionCommand::Get { session_id } => get(&client, &endpoint, &session_id).await,
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
-        SessionCommand::BulkEdit { file } => {
-            let body: BulkSessionEdit = crate::resources::read_json(&file, "BulkSessionEdit")?;
-            let result = answered(client.sessions_bulk_edit(&body).await, || {
-                format!("{endpoint}/v1/sessions/bulk-edit")
-            })?;
-            print_json(&result)?;
-            if result
-                .results
-                .iter()
-                .any(|row| matches!(row, BulkOutcome::Unrecognised(_)))
-            {
-                return Err(crate::unrecognised_response(&endpoint).into());
-            }
-            let refused = result
-                .results
-                .iter()
-                .filter(|row| matches!(row, BulkOutcome::EditRefused(_)))
-                .count();
-            if refused > 0 {
-                bail!(
-                    "{refused} of {} sessions were refused. Read the refusal for each session.",
-                    result.results.len()
-                );
-            }
-            Ok(())
-        }
+        SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
             session_id,
             add,
