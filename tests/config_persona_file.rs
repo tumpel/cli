@@ -14,7 +14,7 @@ async fn config_plan_and_apply_agree_on_the_persona_file_digest() {
                        "connectorNames": [], "files": [{"from": "AGENTS.md", "path": "AGENTS.md"}],
                        "tumpelMcp": false}],
         "secretSets": [{"name": "prod", "secrets": []}],
-        "harnessPins": [], "hosts": [],
+        "hosts": [],
     });
     let mut file = config.clone();
     for kept_when_empty in ["triggers", "crews", "arbiters"] {

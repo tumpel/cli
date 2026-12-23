@@ -84,6 +84,30 @@ Set them under a name for the thing the session waits for. The file replaces eve
 tumpel session set-wake-triggers "wise owl" pr-123 --file triggers.json
 ```
 
+## Limits
+
+Every limit has a soft and a hard value. Passing the soft value refuses nothing and leaves a signal. Past the hard value the control plane refuses the request. `tumpel limits get` prints the limits of your tenant. Its `signals` list names who passed a soft limit lately and with which calls.
+
+An Owner changes the limits of the tenant. Write only the limits to change to a file. Each one is complete, and a limit you leave out keeps its value:
+
+```json
+{
+  "writes": {
+    "soft": { "perMinute": 20, "burst": 50 },
+    "hard": { "perMinute": 40, "burst": 90 }
+  }
+}
+```
+
+```sh
+tumpel limits set --file limits.json
+tumpel limits reset
+```
+
+A `usage` list replaces every usage budget of the tenant. It must name each budget of the ceiling, or of the Free preset for a Free tenant. Start from the `usage` list under `limits` that `tumpel limits get` prints. `tumpel limits reset` drops the tenant's own limits.
+
+Everyone reads the presets and the ceiling of the deployment with `tumpel deployment-limits get`. An operator changes them with `tumpel deployment-limits set --file`. That file holds the same limits under `free`, `configured` or `ceiling`. An operator is an Owner of the tenant that runs the deployment, signed in to that tenant. `tumpel whoami` shows `operator`.
+
 ## Prebuilds
 
 A prebuild installs a repository's dependencies ahead of its sessions. Onboard a repository once. Tumpel then builds the branch, and with `--automatic-builds` it builds again after each push that changes the cache key files:

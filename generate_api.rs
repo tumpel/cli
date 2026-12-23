@@ -147,7 +147,9 @@ fn generated(spec: &openapiv3::OpenAPI) -> Result<String, String> {
     discriminate_enums(&mut file, spec)?;
     exclusive_unions(&mut file, spec)?;
     let types = types_module(&mut file)?;
-    keep_empty_lists(types, "TenantConfig", &["harness_pins"])?;
+    keep_empty_lists(types, "LimitsPatch", &["usage"])?;
+    keep_empty_lists(types, "OwnLimits", &["usage"])?;
+    keep_empty_lists(types, "TenantLimits", &["signals"])?;
     string_newtypes(types)?;
     unrecognised_predicates(types);
     Ok(prettyplease::unparse(&file))

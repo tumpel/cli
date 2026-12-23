@@ -87,10 +87,15 @@ enum Command {
         #[command(subcommand)]
         command: HostCommand,
     },
-    /// Read the limits the tenant runs under, or set them (Owner only).
+    /// Read the limits the tenant runs under and who passed one lately, or set them (Owner only).
     Limits {
         #[command(subcommand)]
         command: LimitsCommand,
+    },
+    /// Read the default limits and the ceiling of the whole deployment, or set them (operator only).
+    DeploymentLimits {
+        #[command(subcommand)]
+        command: DeploymentLimitsCommand,
     },
     /// Read how long a session waits while idle, suspended or stopped before its next step, or set it (Owner only).
     SessionLifecycle {
@@ -395,16 +400,28 @@ enum ReleaseCommand {
 
 #[derive(Subcommand)]
 enum LimitsCommand {
-    /// Print the limits profile the tenant runs under and its source: Free, Configured or Custom.
+    /// Print the limits in force, their source (Free, Configured or Custom), the ones an Owner set, and in `signals` the latest clients that passed a soft limit, with their calls.
     Get,
-    /// Run the tenant under a profile of its own. A Free tenant may set values at or below the Free preset only.
+    /// Set the limits the file names; a limit left out stays. No value passes the deployment's ceiling, or the Free preset for a Free tenant.
     Set {
-        /// The `TenantLimitsProfile` JSON file.
+        /// The `LimitsPatch` JSON file: any of `writes`, `reads`, `webhookDeliveries`, `hostFrames` and `usage`, each complete.
         #[arg(long)]
         file: PathBuf,
     },
-    /// Drop the tenant's own profile, so it runs under the preset of its tier. The tier never changes.
+    /// Drop the tenant's own limits, so it runs under the preset of its tier. The tier never changes.
     Reset,
+}
+
+#[derive(Subcommand)]
+enum DeploymentLimitsCommand {
+    /// Print the tier a new tenant gets, the Free and Configured presets, and the ceiling: the most an Owner may set.
+    Get,
+    /// Change the limits the file names for every tenant; a limit left out stays.
+    Set {
+        /// The `DeploymentLimitsPatch` JSON file: any of `defaultTier`, `free`, `configured` and `ceiling`, the last three with only the limits to change.
+        #[arg(long)]
+        file: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2410,6 +2427,7 @@ fn main() -> ExitCode {
             Command::Devices { command } => devices(command).await,
             Command::Host { command } => host(command).await,
             Command::Limits { command } => limits::limits(command).await,
+            Command::DeploymentLimits { command } => limits::deployment_limits(command).await,
             Command::SessionLifecycle { command } => lifecycle::lifecycle(command).await,
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
