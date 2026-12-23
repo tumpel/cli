@@ -2292,10 +2292,10 @@ async fn session_get_prints_a_prebuild_hit_miss_and_none_without_the_update_mess
     }
 }
 
-fn answer(status: &str, body: &Value) -> String {
+fn answer(body: &Value) -> String {
     let body = body.to_string();
     format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
 }
@@ -2330,7 +2330,7 @@ async fn limits_get_prints_who_passed_a_soft_limit_and_the_older_shape_without_t
 }
 
 #[tokio::test]
-async fn limits_set_sends_only_the_limits_a_file_names_and_still_takes_a_complete_older_profile() {
+async fn limits_set_sends_only_the_limits_a_file_names_and_keeps_an_empty_usage_list() {
     let answered =
         json!({"source": "Custom", "profile": {"writesPerMinute": 40, "hostFramesPerMinute": 600, "usage": []}});
     for (file, sent) in [
@@ -2339,12 +2339,8 @@ async fn limits_set_sends_only_the_limits_a_file_names_and_still_takes_a_complet
             r#"{"writes":{"hard":{"burst":90,"perMinute":40},"soft":{"burst":50,"perMinute":20}}}"#,
         ),
         (r#"{"usage":[]}"#, r#"{"usage":[]}"#),
-        (
-            r#"{"writesPerMinute":40,"hostFramesPerMinute":600,"usage":[]}"#,
-            r#"{"hostFramesPerMinute":600,"usage":[],"writesPerMinute":40}"#,
-        ),
     ] {
-        let (endpoint, served) = support::serve(vec![answer("200 OK", &answered)]).await;
+        let (endpoint, served) = support::serve(vec![answer(&answered)]).await;
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("limits.json"), file).unwrap();
         let args = ["limits", "set", "--file", "limits.json"];
@@ -2355,42 +2351,24 @@ async fn limits_set_sends_only_the_limits_a_file_names_and_still_takes_a_complet
 }
 
 #[tokio::test]
-async fn deployment_limits_set_sends_only_the_named_limits_and_prints_why_a_change_is_refused() {
-    let not_operator = json!({
-        "code": "OperatorRequired", "title": "Operator only",
-        "detail": "deploymentLimits.update is for an operator of this deployment, and you are not one",
-        "fix": "Ask an operator of this deployment to do it"
-    });
-    let past_ceiling = json!({
-        "code": "InvalidRequest", "title": "Limits refused",
-        "detail": "nothing was changed: configured is past the ceiling: reads.hard.burst 1300 is over 1200",
-        "fix": "Correct each value it names. GET /v1/deployment-limits returns the ceiling"
-    });
-    for (status, problem, printed) in [
-        (
-            "403 Forbidden",
-            not_operator,
-            "tumpel: Operator only: deploymentLimits.update is for an operator of this deployment, and you are not one. Ask an operator of this deployment to do it\n",
-        ),
-        (
-            "400 Bad Request",
-            past_ceiling,
-            "tumpel: Limits refused: nothing was changed: configured is past the ceiling: reads.hard.burst 1300 is over 1200. Correct each value it names. GET /v1/deployment-limits returns the ceiling\n",
-        ),
-    ] {
-        let (endpoint, served) = support::serve(vec![answer(status, &problem)]).await;
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(
-            directory.path().join("limits.json"),
-            r#"{"configured":{"reads":{"soft":{"perMinute":50,"burst":100},"hard":{"perMinute":600,"burst":1300}}},"ceiling":{"usage":[]}}"#,
-        )
-        .unwrap();
-        let args = ["deployment-limits", "set", "--file", "limits.json"];
-        let stdout = cli(&endpoint, directory.path(), &args, 1, false, printed).await;
-        assert_eq!(stdout, "");
-        assert_eq!(
-            served.await.unwrap(),
-            [r#"PATCH /v1/deployment-limits HTTP/1.1 {"ceiling":{"usage":[]},"configured":{"reads":{"hard":{"burst":1300,"perMinute":600},"soft":{"burst":100,"perMinute":50}}}}"#]
-        );
-    }
+async fn deployment_limits_set_sends_only_the_named_limits_and_prints_the_stored_ones() {
+    let rate = json!({"soft": {"perMinute": 50, "burst": 100}, "hard": {"perMinute": 600, "burst": 1200}});
+    let limits = json!({"writes": rate, "reads": rate, "webhookDeliveries": rate, "hostFrames": rate, "usage": []});
+    let stored = json!({"defaultTier": "Configured", "free": limits, "configured": limits, "ceiling": limits});
+    let (endpoint, served) = support::serve(vec![answer(&stored)]).await;
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("limits.json"),
+        r#"{"configured":{"reads":{"soft":{"perMinute":50,"burst":100},"hard":{"perMinute":600,"burst":1200}}},"ceiling":{"usage":[]}}"#,
+    )
+    .unwrap();
+    let args = ["deployment-limits", "set", "--file", "limits.json"];
+    let stdout = cli(&endpoint, directory.path(), &args, 0, false, "").await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), stored);
+    assert_eq!(
+        served.await.unwrap(),
+        [
+            r#"PATCH /v1/deployment-limits HTTP/1.1 {"ceiling":{"usage":[]},"configured":{"reads":{"hard":{"burst":1200,"perMinute":600},"soft":{"burst":100,"perMinute":50}}}}"#
+        ]
+    );
 }

@@ -404,7 +404,7 @@ enum LimitsCommand {
     Get,
     /// Set the limits the file names; a limit left out stays. No value passes the deployment's ceiling, or the Free preset for a Free tenant.
     Set {
-        /// The `LimitsPatch` JSON file: any of `writes`, `reads`, `webhookDeliveries`, `hostFrames` and `usage`, each complete. A complete `TenantLimitsProfile` file works too and sets hard values.
+        /// The `LimitsPatch` JSON file: any of `writes`, `reads`, `webhookDeliveries`, `hostFrames` and `usage`, each complete.
         #[arg(long)]
         file: PathBuf,
     },

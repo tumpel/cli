@@ -104,7 +104,7 @@ tumpel limits set --file limits.json
 tumpel limits reset
 ```
 
-A `usage` list replaces every usage budget of the tenant. `tumpel limits reset` drops the tenant's own limits.
+A `usage` list replaces every usage budget of the tenant. It must name each budget of the ceiling, or of the Free preset for a Free tenant. Start from the `usage` list under `limits` that `tumpel limits get` prints. `tumpel limits reset` drops the tenant's own limits.
 
 Everyone reads the presets and the ceiling of the deployment with `tumpel deployment-limits get`. An operator changes them with `tumpel deployment-limits set --file`. That file holds the same limits under `free`, `configured` or `ceiling`. An operator is an Owner of the tenant that runs the deployment, signed in to that tenant. `tumpel whoami` shows `operator`.
 
