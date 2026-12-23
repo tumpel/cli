@@ -412,6 +412,7 @@ pub async fn host_patch(
         placement: placement
             .map(|placement| parsed("--placement", &placement))
             .transpose()?,
+        weight: None,
     };
     print_json(&shown(client.hosts_patch(&id, &body).await, || {
         format!("{}/v1/hosts/{host_id}", client.baseurl())

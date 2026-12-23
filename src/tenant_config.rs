@@ -762,7 +762,6 @@ pub fn projected(live: &Live, endpoint: &str, for_apply: bool) -> Result<TenantC
             None,
         )?,
         secret_sets: projected_secret_sets(&live.secret_sets, endpoint, for_apply)?,
-        harness_pins: None,
         hosts: starter_hosts(&live.hosts, endpoint)?,
         session_lifecycle: None,
     })
@@ -989,7 +988,6 @@ mod tests {
                 "connectorNames": [], "files": [],
             }],
             "secretSets": [{ "name": "prod", "secrets": [] }],
-            "harnessPins": [],
             "hosts": [],
         });
         std::fs::write(&file, document.to_string()).expect("the test config is written");
@@ -1021,7 +1019,7 @@ mod tests {
     #[test]
     fn an_unknown_key_fails_validation_at_its_object() {
         let document = json!({
-            "personas": [], "secretSets": [], "harnessPins": [], "hosts": [{"hostId": "7d0f0b8e-0000-4000-8000-000000000001", "labels": [], "colour": "red"}],
+            "personas": [], "secretSets": [], "hosts": [{"hostId": "7d0f0b8e-0000-4000-8000-000000000001", "labels": [], "colour": "red"}],
             "sessionLifecyle": {"idleSeconds": 60},
         });
         let errors = schema_errors(&document).expect("the schema compiles");
@@ -1044,7 +1042,6 @@ mod tests {
                 "name": "prod",
                 "secrets": [{ "kind": "ApiKey", "name": "ANTHROPIC_API_KEY", "provider": "Anthropic", "value": "sk-ant-secret", "valueFrom": { "env": "sk-ant-secret" } }],
             }],
-            "harnessPins": [],
         });
         let errors = schema_errors(&document).expect("the schema compiles");
         assert_eq!(errors.len(), 3, "{errors:#?}");
