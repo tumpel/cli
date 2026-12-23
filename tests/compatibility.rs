@@ -2134,7 +2134,7 @@ async fn prebuild_template_list_get_and_open_pull_request_speak_the_task_6_schem
 }
 
 #[tokio::test]
-async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_prebuild_only_when_asked() {
+async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_when_asked() {
     let turn = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                       "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
     let mut started = json!({
@@ -2143,7 +2143,7 @@ async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_pre
             "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
             "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
             "startedBy": {"kind": "Person", "principalId": ID},
-            "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 2048,
+            "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
             "lastTurnId": ID, "lastTurnAt": "2026-12-22T00:00:00Z", "lastTurnState": "Offered",
             "lastTurn": turn, "createdAt": 1, "updatedAt": 1
         },
@@ -2161,13 +2161,11 @@ async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_pre
             ID,
             "--prompt",
             "Review",
-            "--box-memory-mib",
-            "2048",
             "--no-prebuild",
         ],
         &[(
             &format!(
-                r#"POST /v1/sessions HTTP/1.1 {{"boxMemoryMib":2048,"model":"test-model","noPrebuild":true,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+                r#"POST /v1/sessions HTTP/1.1 {{"model":"test-model","noPrebuild":true,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
             ),
             &started,
         )],
@@ -2198,13 +2196,11 @@ async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_pre
             "test-model",
             "--persona-id",
             ID,
-            "--box-memory-mib",
-            "2048",
             "--no-prebuild",
         ],
         &[(
             &format!(
-                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"boxMemoryMib":2048,"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
+                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
             ),
             &from_issue,
         )],
@@ -2238,6 +2234,69 @@ async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_pre
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+}
+
+#[tokio::test]
+async fn session_start_and_start_from_issue_send_the_box_memory() {
+    let mut session = named_session();
+    session["boxMemoryMib"] = json!(2048);
+    let started = json!({"session": session, "turn": session["lastTurn"]});
+    let stdout = http(
+        &[
+            "session",
+            "start",
+            "--repository",
+            "https://github.com/example/project",
+            "--persona-id",
+            ID,
+            "--prompt",
+            "Review",
+            "--box-memory-mib",
+            "2048",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/sessions HTTP/1.1 {{"boxMemoryMib":2048,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+            ),
+            &started,
+        )],
+        0,
+        false,
+        &format!("wise owl ({OTHER_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+    let mut from_issue = started;
+    from_issue["issue"] = json!({"sessionId": OTHER_ID, "issueNumber": 7, "title": "Fix the build",
+                                 "htmlUrl": "https://github.com/example/project/issues/7",
+                                 "branch": "ticket/7-fix-the-build"});
+    let stdout = http(
+        &[
+            "session",
+            "start-from-issue",
+            "--owner",
+            "example",
+            "--name",
+            "project",
+            "--issue-number",
+            "7",
+            "--persona-id",
+            ID,
+            "--box-memory-mib",
+            "2048",
+        ],
+        &[(
+            &format!(
+                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"boxMemoryMib":2048,"issueNumber":7,"name":"project","owner":"example","personaId":"{ID}"}}"#
+            ),
+            &from_issue,
+        )],
+        0,
+        false,
+        &format!("wise owl ({OTHER_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), from_issue);
 }
 
 #[tokio::test]
