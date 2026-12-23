@@ -65,6 +65,8 @@ To choose a number, list the turns of a day that used the most memory, in MiB an
 tumpel metrics turns turn.memory.used --from 2026-12-23T00:00:00+01:00 --to 2026-12-24T00:00:00+01:00 --order ValueDescending
 ```
 
+When a turn ran out of memory because its box was full, that number is about the size of the box, not what the work needed. Give the next box clearly more with `tumpel session patch`, stop the session, then send the turn again.
+
 Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers:
 
 ```sh

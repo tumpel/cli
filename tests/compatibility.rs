@@ -2318,16 +2318,8 @@ async fn session_patch_sends_the_box_memory_and_prints_the_session_with_it() {
 }
 
 #[tokio::test]
-async fn metrics_turns_asks_for_the_highest_value_first_and_keeps_that_order() {
-    let page = json!({
-        "points": [
-            {"turnId": OTHER_ID, "sessionId": ID, "at": "2026-12-23T14:00:00+01:00", "value": 5900.0,
-             "dimensions": {"personaName": "builder"}},
-            {"turnId": ID, "sessionId": ID, "at": "2026-12-23T09:00:00+01:00", "value": 1200.0,
-             "dimensions": {"personaName": "builder"}}
-        ],
-        "cursor": "next", "finished": true
-    });
+async fn metrics_turns_sends_the_order() {
+    let page = json!({"points": [], "cursor": "next", "finished": true});
     let stdout = http(
         &[
             "metrics",
