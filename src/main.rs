@@ -400,11 +400,11 @@ enum ReleaseCommand {
 
 #[derive(Subcommand)]
 enum LimitsCommand {
-    /// Print the limits in force, their source (Free, Configured or Custom), the ones an Owner set, and in `signals` the latest clients that passed a soft limit, with their calls.
+    /// Print the limits in force, their source (Free, Configured or Custom), the ones an Owner set, and in `signals` who passed a soft limit lately: a client with its calls, or the sessions that hold most wake-up triggers.
     Get,
     /// Set the limits the file names; a limit left out stays. No value passes the deployment's ceiling, or the Free preset for a Free tenant.
     Set {
-        /// The `LimitsPatch` JSON file: any of `writes`, `reads`, `webhookDeliveries`, `hostFrames` and `usage`, each complete.
+        /// The `LimitsPatch` JSON file: any of `writes`, `reads`, `webhookDeliveries`, `hostFrames`, `usage`, `wakeTriggersPerSession` and `wakeTriggersPerTenant`, each complete.
         #[arg(long)]
         file: PathBuf,
     },
