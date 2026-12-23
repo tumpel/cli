@@ -51,6 +51,14 @@ tumpel session get "wise owl"
 tumpel turn send "Wise Owl" --prompt "Run the tests"
 ```
 
+Pass `--box-memory-mib` to `tumpel session start` or `tumpel session start-from-issue` when the work needs more or less memory than the persona gives. Change it later with `tumpel session patch`. `boxMemoryMib` in the session JSON is the memory of the next box:
+
+```sh
+tumpel session patch "wise owl" --box-memory-mib 6144
+```
+
+A box that is already up keeps its memory, so the change starts with the session's next box. To use it at once, stop the session, then send the next turn. A Queued session gets it for its first box.
+
 Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers:
 
 ```sh

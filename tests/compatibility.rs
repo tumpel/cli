@@ -70,7 +70,7 @@ async fn session_list_preserves_known_and_future_rows_in_order() {
             "personaId": ID, "boxId": ID, "hostId": ID, "harness": "Codex", "harnessVersion": "1.0",
             "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
             "startedBy": {"kind": "Person", "principalId": ID},
-            "repository": "https://github.com/example/project", "boxRetention": "Warm",
+            "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
             "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
             "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                          "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
@@ -97,7 +97,7 @@ fn named_session() -> Value {
         "personaId": ID, "boxId": ID, "hostId": ID, "harness": "Codex", "harnessVersion": "1.0",
         "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
         "startedBy": {"kind": "Person", "principalId": ID},
-        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
         "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
         "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": OTHER_ID, "tenantId": ID,
                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
@@ -164,7 +164,7 @@ async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_
         "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
         "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
         "startedBy": {"kind": "Person", "principalId": ID},
-        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
         "lastTurnId": ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
         "lastTurn": {"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                      "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},
@@ -175,7 +175,7 @@ async fn session_get_and_list_print_a_waiting_and_a_failed_queued_start_without_
         "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
         "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
         "startedBy": {"kind": "Person", "principalId": ID},
-        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
         "lastTurnId": OTHER_ID, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Failed",
         "lastTurn": {"state": "Failed", "reason": "PoolExhausted", "detail": "No host can take this box any more.",
                      "failedAt": "2026-11-24T00:00:00Z", "turnId": OTHER_ID, "sessionId": OTHER_ID, "tenantId": ID,
@@ -2134,7 +2134,7 @@ async fn prebuild_template_list_get_and_open_pull_request_speak_the_task_6_schem
 }
 
 #[tokio::test]
-async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_when_asked() {
+async fn session_start_and_start_from_issue_send_a_model_a_box_memory_and_no_prebuild_only_when_asked() {
     let turn = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID,
                       "boxId": ID, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});
     let mut started = json!({
@@ -2143,7 +2143,7 @@ async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_wh
             "personaId": ID, "harness": "Codex", "harnessVersion": "1.0",
             "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
             "startedBy": {"kind": "Person", "principalId": ID},
-            "repository": "https://github.com/example/project", "boxRetention": "Warm",
+            "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 2048,
             "lastTurnId": ID, "lastTurnAt": "2026-12-22T00:00:00Z", "lastTurnState": "Offered",
             "lastTurn": turn, "createdAt": 1, "updatedAt": 1
         },
@@ -2161,11 +2161,13 @@ async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_wh
             ID,
             "--prompt",
             "Review",
+            "--box-memory-mib",
+            "2048",
             "--no-prebuild",
         ],
         &[(
             &format!(
-                r#"POST /v1/sessions HTTP/1.1 {{"model":"test-model","noPrebuild":true,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
+                r#"POST /v1/sessions HTTP/1.1 {{"boxMemoryMib":2048,"model":"test-model","noPrebuild":true,"personaId":"{ID}","prompt":"Review","repository":"https://github.com/example/project"}}"#
             ),
             &started,
         )],
@@ -2196,11 +2198,13 @@ async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_wh
             "test-model",
             "--persona-id",
             ID,
+            "--box-memory-mib",
+            "2048",
             "--no-prebuild",
         ],
         &[(
             &format!(
-                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
+                r#"POST /v1/sessions/from-issue HTTP/1.1 {{"boxMemoryMib":2048,"issueNumber":7,"model":"test-model","name":"project","noPrebuild":true,"owner":"example","personaId":"{ID}"}}"#
             ),
             &from_issue,
         )],
@@ -2234,6 +2238,24 @@ async fn session_start_and_start_from_issue_send_a_model_and_no_prebuild_only_wh
     )
     .await;
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), started);
+}
+
+#[tokio::test]
+async fn session_patch_sends_the_box_memory_and_prints_the_session_with_it() {
+    let mut changed = named_session();
+    changed["boxMemoryMib"] = json!(6144);
+    let stdout = http(
+        &["session", "patch", "wise owl", "--box-memory-mib", "6144"],
+        &[(
+            r#"PATCH /v1/sessions/wise%20owl HTTP/1.1 {"boxMemoryMib":6144}"#,
+            &changed,
+        )],
+        0,
+        false,
+        &format!("wise owl ({OTHER_ID})\n"),
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), changed);
 }
 
 #[tokio::test]

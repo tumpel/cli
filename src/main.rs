@@ -923,6 +923,9 @@ struct SessionStartArgs {
     /// The HTTPS URL of the tracker item this session works on.
     #[arg(long, value_name = "URL")]
     spine_item: Option<String>,
+    /// The memory in MiB of the boxes the session boots, from 512 up to 65536; left out, the persona's memory at the start.
+    #[arg(long)]
+    box_memory_mib: Option<i32>,
     /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
     #[arg(long, value_name = "Off|Warm|Auto")]
     box_retention: Option<String>,
@@ -955,6 +958,9 @@ enum SessionCommand {
         /// The personaId tumpel persona list prints; the session runs that persona's harness, files and secret set.
         #[arg(long)]
         persona_id: String,
+        /// The memory in MiB of the boxes the session boots, from 512 up to 65536; left out, the persona's memory at the start.
+        #[arg(long)]
+        box_memory_mib: Option<i32>,
         /// What happens to the session's box after each turn: Off, Warm or Auto; left out, the persona's mode.
         #[arg(long, value_name = "Off|Warm|Auto")]
         box_retention: Option<String>,
@@ -990,6 +996,14 @@ enum SessionCommand {
         /// The `WakeTriggerSet` JSON file: triggers lists up to 10, each with a source and a prompt; an empty list removes them all.
         #[arg(long)]
         file: PathBuf,
+    },
+    /// Change the memory of the boxes a session boots from now on. A box that is already up keeps its memory, so the change starts with the session's next box. To use it at once, stop the session, then send the next turn. A Queued session gets it for its first box.
+    Patch {
+        /// The sessionId or name tumpel session list prints.
+        session_id: String,
+        /// The memory in MiB of the session's next box, from 512 up to 65536.
+        #[arg(long)]
+        box_memory_mib: i32,
     },
     /// Replace every tag of a session; pass none to clear them.
     SetTags {

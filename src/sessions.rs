@@ -1,8 +1,8 @@
 use crate::api::types::{
     BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionChange, BulkSessionEdit,
-    BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionStart, SessionStartFromIssue,
-    SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn, TurnFailureReason,
-    TurnSend, WakeName, WakeTriggerSet,
+    BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionPatch, SessionStart,
+    SessionStartFromIssue, SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn,
+    TurnFailureReason, TurnSend, WakeName, WakeTriggerSet,
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
@@ -92,6 +92,14 @@ fn session_parts<'a>(
         Session::UnknownSession(session) => (&session.session_id, &session.last_turn),
         Session::Unrecognised(_) => return Err(crate::unrecognised_response(endpoint)),
     })
+}
+
+async fn patch(client: &Client, endpoint: &str, session_id: &str, box_memory_mib: i32) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    let body = SessionPatch { box_memory_mib };
+    print_sessions(&shown(client.sessions_patch(&session, &body).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}")
+    })?)
 }
 
 async fn set_tags(client: &Client, endpoint: &str, session_id: &str, values: &[String]) -> Result<()> {
@@ -191,11 +199,13 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             issue_number,
             model,
             persona_id,
+            box_memory_mib,
             box_retention,
             tag,
             no_prebuild,
         } => {
             let body = SessionStartFromIssue {
+                box_memory_mib,
                 box_retention: retention(box_retention.as_deref())?,
                 issue_number: parsed("--issue-number", &issue_number)?,
                 model: model.map(|value| parsed("--model", &value)).transpose()?,
@@ -222,6 +232,10 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             wake_name,
             file,
         } => set_wake_triggers(&client, &endpoint, &session_id, &wake_name, &file).await,
+        SessionCommand::Patch {
+            session_id,
+            box_memory_mib,
+        } => patch(&client, &endpoint, &session_id, box_memory_mib).await,
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
         SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
@@ -294,6 +308,7 @@ pub async fn vibe(command: VibeCommand) -> Result<()> {
 
 async fn start(client: &Client, endpoint: &str, args: &SessionStartArgs) -> Result<()> {
     let body = SessionStart {
+        box_memory_mib: args.box_memory_mib,
         box_retention: retention(args.box_retention.as_deref())?,
         model: args
             .model
