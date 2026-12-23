@@ -2429,9 +2429,18 @@ async fn limits_get_prints_who_passed_a_soft_limit_and_the_older_shape_without_t
              "resetsAt": "2026-12-23T15:00:00Z"}
         ]
     });
+    let mut with_wake_triggers = current.clone();
+    with_wake_triggers["limits"]["wakeTriggersPerSession"] = json!({"soft": 12, "hard": 20});
+    with_wake_triggers["limits"]["wakeTriggersPerTenant"] = json!({"soft": 60, "hard": 100});
+    with_wake_triggers["own"] = json!({"wakeTriggersPerTenant": {"soft": 60, "hard": 100}});
+    with_wake_triggers["signals"] = json!([
+        {"event": "WakeTriggersNearLimit", "eventId": 9, "tenantId": ID, "createdAt": 1_798_035_000_000_i64,
+         "sessionId": OTHER_ID, "scope": "Tenant", "used": 61, "soft": 60, "hard": 100,
+         "holders": [{"sessionId": OTHER_ID, "used": 11}, {"sessionId": ID, "used": 9}]}
+    ]);
     let quiet = json!({"source": "Configured", "profile": profile, "signals": []});
     let older = json!({"source": "Configured", "profile": profile});
-    for body in [current, quiet, older] {
+    for body in [current, with_wake_triggers, quiet, older] {
         let stdout = http(&["limits", "get"], &[("GET /v1/limits HTTP/1.1", &body)], 0, false, "").await;
         assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), body);
     }
@@ -2447,6 +2456,10 @@ async fn limits_set_sends_only_the_limits_a_file_names_and_keeps_an_empty_usage_
             r#"{"writes":{"hard":{"burst":90,"perMinute":40},"soft":{"burst":50,"perMinute":20}}}"#,
         ),
         (r#"{"usage":[]}"#, r#"{"usage":[]}"#),
+        (
+            r#"{"wakeTriggersPerSession":{"soft":12,"hard":20}}"#,
+            r#"{"wakeTriggersPerSession":{"hard":20,"soft":12}}"#,
+        ),
     ] {
         let (endpoint, served) = support::serve(vec![answer(&answered)]).await;
         let directory = tempfile::tempdir().unwrap();
@@ -2462,12 +2475,14 @@ async fn limits_set_sends_only_the_limits_a_file_names_and_keeps_an_empty_usage_
 async fn deployment_limits_set_sends_only_the_named_limits_and_prints_the_stored_ones() {
     let rate = json!({"soft": {"perMinute": 50, "burst": 100}, "hard": {"perMinute": 600, "burst": 1200}});
     let limits = json!({"writes": rate, "reads": rate, "webhookDeliveries": rate, "hostFrames": rate, "usage": []});
-    let stored = json!({"defaultTier": "Configured", "free": limits, "configured": limits, "ceiling": limits});
+    let mut ceiling = limits.clone();
+    ceiling["wakeTriggersPerTenant"] = json!({"soft": 170, "hard": 290});
+    let stored = json!({"defaultTier": "Configured", "free": limits, "configured": limits, "ceiling": ceiling});
     let (endpoint, served) = support::serve(vec![answer(&stored)]).await;
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("limits.json"),
-        r#"{"configured":{"reads":{"soft":{"perMinute":50,"burst":100},"hard":{"perMinute":600,"burst":1200}}},"ceiling":{"usage":[]}}"#,
+        r#"{"configured":{"reads":{"soft":{"perMinute":50,"burst":100},"hard":{"perMinute":600,"burst":1200}}},"ceiling":{"usage":[],"wakeTriggersPerTenant":{"soft":170,"hard":290}}}"#,
     )
     .unwrap();
     let args = ["deployment-limits", "set", "--file", "limits.json"];
@@ -2476,7 +2491,7 @@ async fn deployment_limits_set_sends_only_the_named_limits_and_prints_the_stored
     assert_eq!(
         served.await.unwrap(),
         [
-            r#"PATCH /v1/deployment-limits HTTP/1.1 {"ceiling":{"usage":[]},"configured":{"reads":{"hard":{"burst":1200,"perMinute":600},"soft":{"burst":100,"perMinute":50}}}}"#
+            r#"PATCH /v1/deployment-limits HTTP/1.1 {"ceiling":{"usage":[],"wakeTriggersPerTenant":{"hard":290,"soft":170}},"configured":{"reads":{"hard":{"burst":1200,"perMinute":600},"soft":{"burst":100,"perMinute":50}}}}"#
         ]
     );
 }

@@ -102,7 +102,7 @@ tumpel session set-wake-triggers "wise owl" pr-123 --file triggers.json
 
 ## Limits
 
-Every limit has a soft and a hard value. Passing the soft value refuses nothing and leaves a signal. Past the hard value the control plane refuses the request. `tumpel limits get` prints the limits of your tenant. Its `signals` list names who passed a soft limit lately and with which calls.
+Every limit has a soft and a hard value. Passing the soft value refuses nothing and leaves a signal. Past the hard value the control plane refuses the request. `tumpel limits get` prints the limits of your tenant. Its `signals` list names who passed a soft limit lately, with which calls or with how many wake-up triggers.
 
 An Owner changes the limits of the tenant. Write only the limits to change to a file. Each one is complete, and a limit you leave out keeps its value:
 
@@ -121,6 +121,17 @@ tumpel limits reset
 ```
 
 A `usage` list replaces every usage budget of the tenant. It must name each budget of the ceiling, or of the Free preset for a Free tenant. Start from the `usage` list under `limits` that `tumpel limits get` prints. `tumpel limits reset` drops the tenant's own limits.
+
+Two limits count the wake-up triggers that exist: `wakeTriggersPerSession` for one session and `wakeTriggersPerTenant` for all sessions of the tenant together. Schedule triggers do not count. Each value is a number from 1 to 1,000, and a file can hold one of the two or both:
+
+```json
+{
+  "wakeTriggersPerSession": { "soft": 12, "hard": 20 },
+  "wakeTriggersPerTenant": { "soft": 60, "hard": 100 }
+}
+```
+
+A lower limit removes no trigger. A deployment that cannot change these two limits leaves them out of what `tumpel limits get` and `tumpel deployment-limits get` print.
 
 Everyone reads the presets and the ceiling of the deployment with `tumpel deployment-limits get`. An operator changes them with `tumpel deployment-limits set --file`. That file holds the same limits under `free`, `configured` or `ceiling`. An operator is an Owner of the tenant that runs the deployment, signed in to that tenant. `tumpel whoami` shows `operator`.
 
