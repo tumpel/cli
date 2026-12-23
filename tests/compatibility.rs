@@ -2318,6 +2318,41 @@ async fn session_patch_sends_the_box_memory_and_prints_the_session_with_it() {
 }
 
 #[tokio::test]
+async fn metrics_turns_asks_for_the_highest_value_first_and_keeps_that_order() {
+    let page = json!({
+        "points": [
+            {"turnId": OTHER_ID, "sessionId": ID, "at": "2026-12-23T14:00:00+01:00", "value": 5900.0,
+             "dimensions": {"personaName": "builder"}},
+            {"turnId": ID, "sessionId": ID, "at": "2026-12-23T09:00:00+01:00", "value": 1200.0,
+             "dimensions": {"personaName": "builder"}}
+        ],
+        "cursor": "next", "finished": true
+    });
+    let stdout = http(
+        &[
+            "metrics",
+            "turns",
+            "turn.memory.used",
+            "--from",
+            "2026-12-23T00:00:00+01:00",
+            "--to",
+            "2026-12-24T00:00:00+01:00",
+            "--order",
+            "ValueDescending",
+        ],
+        &[(
+            "GET /v1/metrics/turn.memory.used/turns?from=2026-12-23T00%3A00%3A00%2B01%3A00&order=ValueDescending&to=2026-12-24T00%3A00%3A00%2B01%3A00 HTTP/1.1",
+            &page,
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), page);
+}
+
+#[tokio::test]
 async fn session_start_prints_the_detail_and_fix_of_a_prebuild_failing_refusal() {
     let problem = json!({"code": "PrebuildFailing", "title": "Prebuild failing",
                          "detail": "The prebuild of https://github.com/example/project failed: npm ci exited with code 1",

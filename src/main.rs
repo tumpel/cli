@@ -1511,7 +1511,7 @@ enum MetricsCommand {
         #[arg(long)]
         group_by: Vec<String>,
     },
-    /// List the turns behind a Turn metric in the window, oldest first, a page at a time.
+    /// List the turns behind a Turn metric in the window, oldest first unless --order says otherwise, a page at a time.
     Turns {
         /// The metric name tumpel metrics catalog prints, such as turn.cost.
         metric: String,
@@ -1520,7 +1520,10 @@ enum MetricsCommand {
         /// Keep the points of this session alone, by its sessionId or name.
         #[arg(long)]
         session_id: Option<String>,
-        /// The cursor the previous page printed.
+        /// The order of the turns: oldest first, newest first or highest value first; left out, `CreatedAscending`.
+        #[arg(long, value_name = "CreatedAscending|CreatedDescending|ValueDescending")]
+        order: Option<String>,
+        /// The cursor the previous page printed; pass it with the same --order.
         #[arg(long)]
         cursor: Option<String>,
     },

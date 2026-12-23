@@ -73,10 +73,12 @@ pub async fn metrics(command: MetricsCommand) -> Result<()> {
             metric,
             window: args,
             session_id,
+            order,
             cursor,
         } => {
             let name: MetricName = parsed("metric", &metric)?;
             let window = window(&args)?;
+            let order = order.as_deref().map(|value| parsed("--order", value)).transpose()?;
             let cursor = cursor.as_deref().map(|value| parsed("--cursor", value)).transpose()?;
             let session = match session_id {
                 Some(value) => Some(resolve_session(&client, &endpoint, "--session-id", &value).await?),
@@ -89,7 +91,7 @@ pub async fn metrics(command: MetricsCommand) -> Result<()> {
                         cursor.as_ref(),
                         window.filter.as_ref(),
                         &window.from,
-                        None,
+                        order,
                         session.as_ref(),
                         &window.to,
                     )

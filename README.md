@@ -59,6 +59,12 @@ tumpel session patch "wise owl" --box-memory-mib 6144
 
 A box that is already up keeps its memory, so the change starts with the session's next box. To use it at once, stop the session, then send the next turn. A Queued session gets it for its first box.
 
+To choose a number, list the turns of a day that used the most memory, in MiB and highest first. Leave room above it, because the number leaves out the file cache:
+
+```sh
+tumpel metrics turns turn.memory.used --from 2026-12-23T00:00:00+01:00 --to 2026-12-24T00:00:00+01:00 --order ValueDescending
+```
+
 Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers:
 
 ```sh
