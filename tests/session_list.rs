@@ -13,7 +13,7 @@ fn session(number: usize) -> Value {
         "personaId": TENANT, "boxId": TENANT, "hostId": TENANT, "harness": "Codex", "harnessVersion": "1.0",
         "model": "test-model", "origin": {"kind": "Prompt"}, "tags": [],
         "startedBy": {"kind": "Person", "principalId": TENANT},
-        "repository": "https://github.com/example/project", "boxRetention": "Warm",
+        "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
         "lastTurnId": id, "lastTurnAt": "2026-11-24T00:00:00Z", "lastTurnState": "Offered",
         "lastTurn": {"state": "Offered", "turnId": id, "sessionId": id, "tenantId": TENANT,
                      "boxId": TENANT, "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1},

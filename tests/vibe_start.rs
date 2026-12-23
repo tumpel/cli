@@ -33,7 +33,7 @@ fn started_session() -> Value {
             "personaId": PERSONA, "boxId": TENANT, "hostId": TENANT, "harness": "MistralAgent", "harnessVersion": "3.2.0",
             "model": "mistral-medium-3.5", "origin": {"kind": "Prompt"}, "tags": ["team:payments"],
             "startedBy": {"kind": "Person", "principalId": TENANT},
-            "repository": "https://github.com/example/project", "boxRetention": "Warm",
+            "repository": "https://github.com/example/project", "boxRetention": "Warm", "boxMemoryMib": 4096,
             "lastTurnId": SESSION, "lastTurnAt": "2026-12-07T00:00:00Z", "lastTurnState": "Offered",
             "lastTurn": turn, "createdAt": 1, "updatedAt": 1
         },
