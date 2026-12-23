@@ -2,8 +2,6 @@ use crate::api::types::{DeploymentLimitsPatch, LimitsPatch, TenantLimitsProfile,
 use crate::resources::read_json;
 use crate::{print_json, shown, signed_in, DeploymentLimitsCommand, LimitsCommand};
 use anyhow::Result;
-use serde::de::IgnoredAny;
-use std::collections::HashMap;
 use std::path::Path;
 
 pub async fn limits(command: LimitsCommand) -> Result<()> {
@@ -28,7 +26,7 @@ pub async fn deployment_limits(command: DeploymentLimitsCommand) -> Result<()> {
 }
 
 fn limits_set(file: &Path) -> Result<TenantLimitsSet> {
-    let keys: HashMap<String, IgnoredAny> = read_json(file, "LimitsPatch")?;
+    let keys: serde_json::Map<String, serde_json::Value> = read_json(file, "LimitsPatch")?;
     let names = |known: &[&str]| known.iter().any(|key| keys.contains_key(*key));
     let old_shape = names(&["writesPerMinute", "hostFramesPerMinute"])
         && !names(&["writes", "reads", "webhookDeliveries", "hostFrames"]);
