@@ -1,8 +1,8 @@
 use crate::api::types::{
     BoxRetention, BulkSessionArchive, BulkSessionArchiveKind, BulkSessionChange, BulkSessionEdit,
     BulkSessionEditOutcome as BulkOutcome, EntityId, Harness, Session, SessionPatch, SessionStart,
-    SessionStartFromIssue, SessionState, SessionTag, SessionTags, SessionTagsPatch, SteerCreate, TranscriptPage, Turn,
-    TurnFailureReason, TurnSend, WakeName, WakeTriggerSet,
+    SessionStartFromIssue, SessionState, SessionTag, SessionTags, SessionTagsPatch, SmartSubscriptionSet, SteerCreate,
+    TranscriptPage, Turn, TurnFailureReason, TurnSend, WakeName, WakeTriggerSet,
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
@@ -161,6 +161,14 @@ async fn set_wake_triggers(
     })?)
 }
 
+async fn set_smart_subscriptions(client: &Client, endpoint: &str, session_id: &str, file: &Path) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    let body: SmartSubscriptionSet = crate::resources::read_json(file, "SmartSubscriptionSet")?;
+    print_json(&shown(client.smart_subscriptions_set(&session, &body).await, || {
+        format!("{endpoint}/v1/sessions/{session_id}/smart-subscriptions")
+    })?)
+}
+
 async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
     let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
     let result = answered(client.sessions_bulk_edit(&body).await, || {
@@ -232,6 +240,9 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             wake_name,
             file,
         } => set_wake_triggers(&client, &endpoint, &session_id, &wake_name, &file).await,
+        SessionCommand::SetSmartSubscriptions { session_id, file } => {
+            set_smart_subscriptions(&client, &endpoint, &session_id, &file).await
+        }
         SessionCommand::Patch {
             session_id,
             box_memory_mib,
