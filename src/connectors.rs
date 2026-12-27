@@ -30,7 +30,7 @@ async fn run(client: &Client, endpoint: &str, command: ConnectorCommand) -> Resu
     match command {
         ConnectorCommand::List => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/connectors"), async |after| {
-                client.connectors_list(after, None, None, None).await
+                client.connectors_list(after, None, None, None, None).await
             })
             .await?,
         ),

@@ -146,7 +146,7 @@ pub async fn trigger(command: TriggerCommand) -> Result<()> {
     match command {
         TriggerCommand::List => print_json(
             &crate::list_pages::read(&url, async |after| {
-                client.triggers_list(after, None, None, None, None, None).await
+                client.triggers_list(after, None, None, None, None, None, None).await
             })
             .await?,
         ),

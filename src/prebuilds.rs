@@ -44,7 +44,7 @@ pub async fn prebuild_configuration(command: PrebuildConfigurationCommand) -> Re
             print_json(
                 &crate::list_pages::read(&url, async |after| {
                     client
-                        .prebuild_configurations_list(after, None, None, repository.as_ref(), None)
+                        .prebuild_configurations_list(after, None, None, repository.as_ref(), None, None)
                         .await
                 })
                 .await?,
