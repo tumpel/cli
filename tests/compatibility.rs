@@ -666,6 +666,35 @@ async fn subscription_get_prints_a_paused_subscription_with_a_future_reason() {
 }
 
 #[tokio::test]
+async fn subscription_create_without_an_event_leaves_the_list_to_the_server() {
+    let answered = json!({"state": "Active", "subscriptionId": ID, "sessionId": ID, "tenantId": ID,
+                          "crewTags": ["team:web"], "events": ["TurnFailed"], "cursorEventId": 0,
+                          "crewFailuresInARow": 0, "deliveryFailuresInARow": 0, "expiresAt": "2026-12-31T00:00:00Z",
+                          "goal": "Done", "prompt": "Review", "createdAt": 1, "updatedAt": 1});
+    let (endpoint, served) = support::serve(vec![answer(&answered)]).await;
+    let directory = tempfile::tempdir().unwrap();
+    let args = [
+        "subscription",
+        "create",
+        "--session-id",
+        ID,
+        "--prompt",
+        "Review",
+        "--goal",
+        "Done",
+        "--crew-tag",
+        "team:web",
+        "--expires-at",
+        "2026-12-31T00:00:00Z",
+    ];
+    let stdout = cli(&endpoint, directory.path(), &args, 0, false, "").await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), answered);
+    let requests = served.await.unwrap();
+    assert!(requests[0].starts_with("POST /v1/subscriptions HTTP/1.1 {"));
+    assert!(!requests[0].contains("events"), "{}", requests[0]);
+}
+
+#[tokio::test]
 async fn turn_get_prints_a_known_turn_with_an_extra_field_without_the_update_message() {
     let body = json!({"state": "Offered", "turnId": ID, "sessionId": ID, "tenantId": ID, "boxId": ID,
                       "prompt": "Review", "lineCount": 0, "createdAt": 1, "updatedAt": 1});

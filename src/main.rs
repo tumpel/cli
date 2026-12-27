@@ -152,6 +152,11 @@ enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
+    /// Read the events that a new subscription reacts to by default, or set them (Owner only).
+    SubscriptionSettings {
+        #[command(subcommand)]
+        command: SubscriptionSettingsCommand,
+    },
     /// Create, list, read, update or delete the crews: the personas a foreman hands work to, and who picks among them.
     Crew {
         #[command(subcommand)]
@@ -1322,6 +1327,18 @@ enum EventsCommand {
 }
 
 #[derive(Subcommand)]
+enum SubscriptionSettingsCommand {
+    /// Print the events a subscription gets when its create leaves `--event` out.
+    Get,
+    /// Replace the default events. Subscriptions that exist keep their own.
+    Set {
+        /// An event that sends a turn, such as `TurnFailed`; repeat it for each event of the new list.
+        #[arg(long = "event", value_name = "EVENT", required = true)]
+        event: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum SubscriptionCommand {
     /// Create an Active subscription: each listed event of a crew session, one that carries every crew tag, sends the session a turn with the plan and the goal.
     Create {
@@ -1334,8 +1351,8 @@ enum SubscriptionCommand {
         /// When the work is done; the session completes the subscription once this holds.
         #[arg(long)]
         goal: String,
-        /// An event that sends a turn, such as `TurnCompleted`; repeat it for each event.
-        #[arg(long = "event", value_name = "EVENT", required = true)]
+        /// An event that sends a turn, such as `TurnCompleted`; repeat it for each event. Left out, the subscription gets the list tumpel subscription-settings get prints.
+        #[arg(long = "event", value_name = "EVENT")]
         event: Vec<String>,
         /// A tag every crew session carries, such as team:payments; repeat it for each tag, up to 16.
         #[arg(long = "crew-tag", value_name = "TAG")]
@@ -2183,7 +2200,7 @@ async fn devices(command: DevicesCommand) -> Result<()> {
     match command {
         DevicesCommand::List => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/devices"), async |after| {
-                client.devices_list(after, None, None, None).await
+                client.devices_list(after, None, None, None, None).await
             })
             .await?,
         ),
@@ -2446,6 +2463,7 @@ fn main() -> ExitCode {
             Command::Limits { command } => limits::limits(command).await,
             Command::DeploymentLimits { command } => limits::deployment_limits(command).await,
             Command::SessionLifecycle { command } => lifecycle::lifecycle(command).await,
+            Command::SubscriptionSettings { command } => subscriptions::settings(command).await,
             Command::Harness { command } => resources::harnesses(command).await,
             Command::Release { command } => release(command).await,
             Command::Persona { command } => resources::personas(command).await,

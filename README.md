@@ -198,6 +198,14 @@ tumpel subscription create --session-id "wise owl" --prompt "Review each pull re
   --expires-at 2026-12-31T00:00:00Z
 ```
 
+Leave `--event` out to give the subscription the default events of your tenant. Everyone reads them with `tumpel subscription-settings get`. An Owner replaces the whole list, and subscriptions that exist keep their own:
+
+```sh
+tumpel subscription-settings set --event QuestionAsked --event SubscriptionEnded --event StartRefused
+```
+
+An active subscription always hears that a turn or a session of its crew failed, that a session of its crew stopped and nothing starts it again, and that a trigger could not wake one. No event list switches these off.
+
 Name a crew a foreman hands work to. Each `--member` is a persona, a model and the line that says what work it is for. Leave the model empty to run the persona's own. Left out, `--arbiter-id` lets the foreman pick the member itself:
 
 ```sh

@@ -116,7 +116,7 @@ pub async fn personas(client: &Client) -> Result<Vec<PersonaApi93>> {
 pub async fn persona_reads(client: &Client) -> Result<(Vec<PersonaApi93>, HashMap<String, SessionLifecycleTimeouts>)> {
     let endpoint = format!("{}/v1/personas", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
-        client.personas_list(after, None, None, None, None, None).await
+        client.personas_list(after, None, None, None, None, None, None).await
     })
     .await?;
     let mut personas = Vec::new();
@@ -158,7 +158,7 @@ pub fn known_persona(read: PersonaRead, endpoint: &str) -> Result<PersonaApi93> 
 pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
     let endpoint = format!("{}/v1/secret-sets", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
-        client.secret_sets_list(after, None, None, None).await
+        client.secret_sets_list(after, None, None, None, None).await
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)
@@ -167,7 +167,7 @@ pub async fn secret_sets(client: &Client) -> Result<Vec<SecretSet>> {
 pub async fn hosts(client: &Client) -> Result<Vec<Host>> {
     let endpoint = format!("{}/v1/hosts", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
-        client.hosts_list(after, None, None, None, None, None, None).await
+        client.hosts_list(after, None, None, None, None, None, None, None).await
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)
@@ -180,7 +180,7 @@ pub async fn host(client: &Client, id: &EntityId) -> Result<Host> {
 pub async fn connectors(client: &Client) -> Result<Vec<Connector>> {
     let endpoint = format!("{}/v1/connectors", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
-        client.connectors_list(after, None, None, None).await
+        client.connectors_list(after, None, None, None, None).await
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)
@@ -189,7 +189,7 @@ pub async fn connectors(client: &Client) -> Result<Vec<Connector>> {
 pub async fn trigger_rows(client: &Client) -> Result<Vec<Value>> {
     let endpoint = format!("{}/v1/triggers", client.baseurl());
     let rows = crate::list_pages::read(&endpoint, async |after| {
-        client.triggers_list(after, None, None, None, None, None).await
+        client.triggers_list(after, None, None, None, None, None, None).await
     })
     .await?;
     crate::list_pages::typed(rows, &endpoint)

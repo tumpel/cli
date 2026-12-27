@@ -376,7 +376,7 @@ fn paused(host: &Host) -> Option<String> {
 pub async fn host_list(client: &Client) -> Result<()> {
     let url = format!("{}/v1/hosts", client.baseurl());
     let listed = crate::list_pages::read(&url, async |after| {
-        client.hosts_list(after, None, None, None, None, None, None).await
+        client.hosts_list(after, None, None, None, None, None, None, None).await
     })
     .await?;
     let notes: Vec<String> = listed
@@ -476,7 +476,7 @@ pub async fn harnesses(command: HarnessCommand) -> Result<()> {
     match command {
         HarnessCommand::List => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/harnesses"), async |after| {
-                client.harness_catalog_list(after, None, None, None, None).await
+                client.harness_catalog_list(after, None, None, None, None, None).await
             })
             .await?,
         ),
@@ -558,7 +558,7 @@ pub async fn personas(command: PersonaCommand) -> Result<()> {
         }
         PersonaCommand::List => print_persona_json(
             &mut crate::list_pages::read(&format!("{endpoint}/v1/personas"), async |after| {
-                client.personas_list(after, None, None, None, None, None).await
+                client.personas_list(after, None, None, None, None, None, None).await
             })
             .await?,
         ),
@@ -677,7 +677,7 @@ pub async fn secret_sets(command: SecretSetCommand) -> Result<()> {
         }
         SecretSetCommand::List => print_json(
             &crate::list_pages::read(&format!("{endpoint}/v1/secret-sets"), async |after| {
-                client.secret_sets_list(after, None, None, None).await
+                client.secret_sets_list(after, None, None, None, None).await
             })
             .await?,
         ),

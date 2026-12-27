@@ -70,7 +70,7 @@ async fn run_arbiter(client: &Client, endpoint: &str, command: ArbiterCommand) -
         }
         ArbiterCommand::List => print_json(
             &crate::list_pages::read(&url, async |after| {
-                client.arbiters_list(after, None, None, None, None).await
+                client.arbiters_list(after, None, None, None, None, None).await
             })
             .await?,
         ),

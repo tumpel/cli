@@ -1,8 +1,29 @@
-use crate::api::types::{SubscriptionCreate, SubscriptionPause, SubscriptionState};
+use crate::api::types::{
+    SubscriptionCreate, SubscriptionEventType, SubscriptionPause, SubscriptionSettings, SubscriptionState,
+};
 use crate::sessions::{id, parsed, resolve_session, tags};
-use crate::{answered, print_json, shown, signed_in, SubscriptionCommand};
+use crate::{answered, print_json, shown, signed_in, SubscriptionCommand, SubscriptionSettingsCommand};
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
+
+fn events(values: &[String]) -> Result<Vec<SubscriptionEventType>> {
+    values.iter().map(|value| parsed("--event", value)).collect()
+}
+
+pub async fn settings(command: SubscriptionSettingsCommand) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let url = format!("{}/v1/subscription-settings", credentials.endpoint);
+    let SubscriptionSettingsCommand::Set { event } = command else {
+        return print_json(&shown(client.subscription_settings_operations_get().await, || url)?);
+    };
+    let body = SubscriptionSettings {
+        events: events(&event)?,
+    };
+    print_json(&shown(
+        client.subscription_settings_operations_set(&body).await,
+        || url,
+    )?)
+}
 
 pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
@@ -19,10 +40,7 @@ pub async fn subscription(command: SubscriptionCommand) -> Result<()> {
             let body = SubscriptionCreate {
                 crew_id: None,
                 crew_tags: tags("--crew-tag", &crew_tag)?,
-                events: event
-                    .iter()
-                    .map(|value| parsed("--event", value))
-                    .collect::<Result<_>>()?,
+                events: events(&event)?,
                 expires_at: parsed::<DateTime<FixedOffset>>("--expires-at", &expires_at)?,
                 goal: parsed("--goal", &goal)?,
                 prompt: parsed("--prompt", &prompt)?,

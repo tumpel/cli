@@ -19,7 +19,7 @@ pub async fn member(command: MemberCommand) -> Result<()> {
     match command {
         MemberCommand::List => print_json(
             &crate::list_pages::read(&url, async |after| {
-                client.members_list(after, None, None, None, None).await
+                client.members_list(after, None, None, None, None, None).await
             })
             .await?,
         ),
@@ -54,7 +54,7 @@ pub async fn invitation(command: InvitationCommand) -> Result<()> {
         }
         InvitationCommand::List => print_json(
             &crate::list_pages::read(&url, async |after| {
-                client.invitations_list(after, None, None, None, None).await
+                client.invitations_list(after, None, None, None, None, None).await
             })
             .await?,
         ),
