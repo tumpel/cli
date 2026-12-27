@@ -67,7 +67,7 @@ tumpel metrics turns turn.memory.used --from 2026-12-23T00:00:00+01:00 --to 2026
 
 When a turn ran out of memory because its box was full, that number is about the size of the box, not what the work needed. Give the next box clearly more with `tumpel session patch`, stop the session, then send the turn again.
 
-Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers:
+Follow a crew by its tag. `tumpel session statuses` prints what each open session does now, its latest turn and how many turns wait. `tumpel session view` prints one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers, and the conditions set on it:
 
 ```sh
 tumpel session statuses --tag crew:docs
@@ -99,6 +99,30 @@ Set them under a name for the thing the session waits for. The file replaces eve
 ```sh
 tumpel session set-wake-triggers "wise owl" pr-123 --file triggers.json
 ```
+
+`tumpel session set-smart-subscriptions` lets a session with an active subscription choose what wakes it. It sets conditions on a session that one of its own turns started and that carries the crew tags of the subscription. Write up to 10 conditions to a file:
+
+```json
+{
+  "conditions": [
+    { "judge": "Arbiter", "arbiterId": "<arbiterId>", "condition": "The goal is met." },
+    { "judge": "Regex", "pattern": "https://github\\.com/\\S+/pull/\\d+" }
+  ]
+}
+```
+
+Run the command inside a turn of the session that waits. It takes the started session, here `calm crow`:
+
+```sh
+tumpel session set-smart-subscriptions "calm crow" --file conditions.json
+tumpel session view "calm crow"
+```
+
+After every finished turn of `calm crow`, each condition gets the verdict yes, no or unsure. A yes or an unsure wakes the waiting session with the verdicts. When every verdict is no, the finished turn does not wake it. It always wakes when `calm crow` fails, or stops and nothing starts it again. A subscription that lists `TurnCompleted` still wakes it after every finished turn, so leave that event out.
+
+An `Arbiter` condition is one sentence that an arbiter of `tumpel arbiter list` answers with yes or no. The prompt and the goal of the judged session and the end of its transcript go to the model of that arbiter. A `Regex` condition matches the last answer of the finished turn. Its pattern uses RE2 syntax, which has no lookahead, lookbehind or backreferences.
+
+The file replaces every condition set on that session, all or none. An empty `conditions` list removes them.
 
 ## Limits
 

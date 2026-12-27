@@ -987,7 +987,7 @@ enum SessionCommand {
         #[arg(long = "tag", value_name = "TAG")]
         tag: Vec<String>,
     },
-    /// Show one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers, without prompts.
+    /// Show one session with the first 20 of its turns, snapshots, credential handovers, failed stops and triggers, without prompts, and the conditions set on it.
     View {
         /// The sessionId or name tumpel session list prints.
         session_id: String,
@@ -999,6 +999,14 @@ enum SessionCommand {
         /// Your name for the one thing the session waits for, such as pr-123.
         wake_name: String,
         /// The `WakeTriggerSet` JSON file: triggers lists up to 10, each with a source and a prompt; an empty list removes them all.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Replace the conditions your session set on a session that one of its turns started, all or none. After every finished turn of that session each condition gets a verdict, and a yes or an unsure wakes yours. Run it inside a turn of a session with an active subscription.
+    SetSmartSubscriptions {
+        /// The sessionId or name of the session to judge, one that carries the crew tags of your subscription.
+        session_id: String,
+        /// The `SmartSubscriptionSet` JSON file: conditions lists up to 10, each judged by an Arbiter or a Regex; an empty list removes them all. An Arbiter condition sends that session's prompt, goal and transcript to the arbiter's model.
         #[arg(long)]
         file: PathBuf,
     },
