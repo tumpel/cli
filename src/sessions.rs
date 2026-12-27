@@ -196,6 +196,21 @@ async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
     Ok(())
 }
 
+async fn stop_failures(client: &Client, endpoint: &str, session_id: &str) -> Result<()> {
+    let session = id("sessionId", session_id)?;
+    print_json(
+        &crate::list_pages::read(
+            &format!("{endpoint}/v1/sessions/{session_id}/stop-failures"),
+            async |after| {
+                client
+                    .sessions_list_stop_failures(&session, after, None, None, None, None)
+                    .await
+            },
+        )
+        .await?,
+    )
+}
+
 pub async fn session(command: SessionCommand) -> Result<()> {
     let (credentials, client) = signed_in()?;
     let endpoint = credentials.endpoint;
@@ -254,20 +269,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             add,
             remove,
         } => patch_tags(&client, &endpoint, &session_id, &add, &remove).await,
-        SessionCommand::StopFailures { session_id } => {
-            let session = id("sessionId", &session_id)?;
-            print_json(
-                &crate::list_pages::read(
-                    &format!("{endpoint}/v1/sessions/{session_id}/stop-failures"),
-                    async |after| {
-                        client
-                            .sessions_list_stop_failures(&session, after, None, None, None, None)
-                            .await
-                    },
-                )
-                .await?,
-            )
-        }
+        SessionCommand::StopFailures { session_id } => stop_failures(&client, &endpoint, &session_id).await,
         SessionCommand::Stop {
             session_id,
             cancel_turn,

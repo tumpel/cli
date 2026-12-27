@@ -118,7 +118,7 @@ tumpel session set-smart-subscriptions "calm crow" --file conditions.json
 tumpel session view "calm crow"
 ```
 
-After every finished turn of `calm crow`, each condition gets the verdict yes, no or unsure. A yes or an unsure wakes the waiting session with the verdicts. When every verdict is no, the finished turn does not wake it. It always wakes when `calm crow` stops or fails. A subscription that lists `TurnCompleted` still wakes it after every finished turn, so leave that event out.
+After every finished turn of `calm crow`, each condition gets the verdict yes, no or unsure. A yes or an unsure wakes the waiting session with the verdicts. When every verdict is no, the finished turn does not wake it. It always wakes when `calm crow` fails, or stops and nothing starts it again. A subscription that lists `TurnCompleted` still wakes it after every finished turn, so leave that event out.
 
 An `Arbiter` condition is one sentence that an arbiter of `tumpel arbiter list` answers with yes or no. The prompt and the goal of the judged session and the end of its transcript go to the model of that arbiter. A `Regex` condition matches the last answer of the finished turn. Its pattern uses RE2 syntax, which has no lookahead, lookbehind or backreferences.
 
