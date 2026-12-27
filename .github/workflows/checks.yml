@@ -30,22 +30,24 @@ jobs:
         run: |
           code=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            changed=$(git diff --name-only HEAD^1 HEAD)
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
             grep -qvE '^(docs?/.*|.*\.md|LICENSE|\.github/ISSUE_TEMPLATE/.*)$' <<<"$changed" || code=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-      - uses: extractions/setup-just@v4
+      - if: steps.changes.outputs.code == 'true'
+        uses: extractions/setup-just@v4
         with:
           just-version: 1.59.0
 
-      - uses: actions/setup-node@v7
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - if: steps.changes.outputs.code == 'false'
-        name: Run the comments and secrets checks
-        run: just comments-check secrets-check
+        name: Run the secrets check
+        run: node npm-scripts/secrets-check.mjs
 
       - if: steps.changes.outputs.code == 'true'
         name: Install the pinned Rust toolchain
