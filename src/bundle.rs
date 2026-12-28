@@ -12,8 +12,10 @@ use ring::digest::{digest as hash, SHA256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const LEGACY_FILE_MEDIA_TYPE: &str = "application/octet-stream";
+const UPLOAD_LIMIT: Duration = Duration::from_secs(300);
 
 pub fn compatible_file(file: PersonaFile, endpoint: &str) -> Result<PersonaFile> {
     let PersonaFile::Unrecognised(mut value) = file else {
@@ -181,6 +183,7 @@ pub async fn upload(client: &Client, bytes: &[u8], rerun: &str) -> Result<(Sha25
     })?;
     let response = reqwest::Client::new()
         .put(presigned.upload_url.as_str())
+        .timeout(UPLOAD_LIMIT)
         .body(bytes.to_vec())
         .send()
         .await

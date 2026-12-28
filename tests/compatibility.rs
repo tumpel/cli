@@ -38,17 +38,16 @@ async fn cli(endpoint: &str, directory: &Path, args: &[&str], code: i32, warns: 
     String::from_utf8(output.stdout).unwrap()
 }
 
+fn ok(body: &Value) -> String {
+    let body = body.to_string();
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 async fn http(args: &[&str], answers: &[(&str, &Value)], code: i32, warns: bool, lines: &str) -> String {
-    let responses = answers
-        .iter()
-        .map(|(_, body)| {
-            let body = body.to_string();
-            format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            )
-        })
-        .collect();
+    let responses = answers.iter().map(|(_, body)| ok(body)).collect();
     let (endpoint, served) = support::serve(responses).await;
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -143,12 +142,16 @@ async fn events_wait_prints_a_refused_start_without_a_model_without_the_update_m
         "refusal": {"code": "NoHostAvailable", "detail": "No host is online"}, "personaId": ID,
         "caller": {"kind": "Person", "principalId": ID}, "crewTags": []
     });
-    let stdout = http(
-        &["events", "wait", "--timeout-seconds", "2"],
-        &[(
-            "GET /v1/events HTTP/1.1",
-            &json!({"events": [refused], "lastEventId": 1}),
-        )],
+    let stdout = streamed(
+        &["events", "wait", "--timeout-seconds", "5"],
+        vec![
+            Step::Answer(
+                "GET /v1/events HTTP/1.1".to_string(),
+                json!({"events": [], "lastEventId": 0}),
+            ),
+            Step::Open("/v1/events?afterEventId=0".to_string()),
+            Step::Send(Message::text(refused.to_string())),
+        ],
         0,
         false,
         "",
@@ -238,31 +241,74 @@ async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id(
 }
 
 #[tokio::test]
-async fn session_transcript_follow_reads_every_page_by_the_session_id_a_name_resolves_to() {
-    let first = json!({"form": "Raw", "cursor": 1, "finished": false, "sessionState": "Running",
-                       "lines": [{"createdAt": 1, "lineSeq": 1, "sessionId": OTHER_ID, "tenantId": ID, "text": "one", "turnId": ID}]});
-    let second = json!({"form": "Raw", "cursor": 2, "finished": true, "sessionState": "Idle",
-                        "lines": [{"createdAt": 2, "lineSeq": 2, "sessionId": OTHER_ID, "tenantId": ID, "text": "two", "turnId": ID}]});
-    let stdout = http(
+async fn session_transcript_follow_reads_again_once_the_stream_is_open_and_at_each_frame() {
+    let page = |cursor: i64, text: Option<&str>, finished: bool| {
+        let lines: Vec<Value> = text
+            .into_iter()
+            .map(|text| {
+                json!({"createdAt": 1, "lineSeq": cursor, "sessionId": OTHER_ID, "tenantId": ID,
+                       "text": text, "turnId": ID})
+            })
+            .collect();
+        json!({"form": "Raw", "cursor": cursor, "finished": finished, "sessionState": "Running", "lines": lines})
+    };
+    let read = |after: i64, page: Value| {
+        Step::Answer(
+            format!("GET /v1/sessions/{OTHER_ID}/transcript?after={after}&compact=false HTTP/1.1"),
+            page,
+        )
+    };
+    let follows = json!([{"sessionId": OTHER_ID, "compact": false}]);
+    let stream = format!("/v1/events?sessionId={OTHER_ID}&transcripts=true");
+    let stdout = streamed(
         &["session", "transcript", "wise owl", "--follow"],
-        &[
-            ("GET /v1/sessions/wise%20owl HTTP/1.1", &named_session()),
-            (
-                &format!("GET /v1/sessions/{OTHER_ID}/transcript?after=0&compact=false HTTP/1.1"),
-                &first,
-            ),
-            (
-                &format!("GET /v1/sessions/{OTHER_ID}/transcript?after=1&compact=false HTTP/1.1"),
-                &second,
-            ),
-            (&format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"), &named_session()),
+        vec![
+            Step::Answer("GET /v1/sessions/wise%20owl HTTP/1.1".to_string(), named_session()),
+            read(0, page(1, Some("before the stream"), false)),
+            read(1, page(1, None, false)),
+            Step::Open(stream.clone()),
+            Step::Receive(json!({"type": "TranscriptFollow", "sessions": follows})),
+            Step::Send(Message::text(
+                json!({"event": "EventsReady", "lastEventId": 7}).to_string(),
+            )),
+            Step::Send(Message::text(
+                json!({"event": "TranscriptFollowing", "sessions": follows}).to_string(),
+            )),
+            read(1, page(2, Some("while the stream opened"), false)),
+            read(2, page(2, None, false)),
+            Step::Send(Message::text(
+                json!({"event": "TranscriptAppended", "sessionId": OTHER_ID, "turnId": ID, "after": 2,
+                       "page": page(3, Some("on the stream"), false)})
+                .to_string(),
+            )),
+            read(2, page(3, Some("on the stream"), false)),
+            read(3, page(3, None, false)),
+            Step::Send(Message::Close(None)),
+            read(3, page(4, Some("while the stream was lost"), false)),
+            read(4, page(4, None, false)),
+            Step::Open(stream),
+            Step::Receive(json!({"type": "TranscriptFollow", "sessions": follows})),
+            Step::Send(Message::text(
+                json!({"event": "TranscriptFollowing", "sessions": follows}).to_string(),
+            )),
+            read(4, page(4, None, false)),
+            Step::Send(Message::text(
+                json!({"event": "TurnCompleted", "eventId": 8, "tenantId": ID, "createdAt": 1,
+                       "turnId": ID, "sessionId": OTHER_ID})
+                .to_string(),
+            )),
+            read(4, page(4, None, true)),
+            Step::Answer(format!("GET /v1/sessions/{OTHER_ID} HTTP/1.1"), named_session()),
         ],
         0,
         false,
         "",
     )
     .await;
-    assert_eq!(stdout, "one\ntwo\n");
+    assert_eq!(
+        stdout,
+        "before the stream\nwhile the stream opened\non the stream\nwhile the stream was lost\n"
+    );
 }
 
 #[tokio::test]
@@ -431,11 +477,20 @@ async fn session_transcript_stops_on_a_future_page_form() {
 }
 
 #[tokio::test]
-async fn events_wait_prints_a_future_event() {
+async fn events_wait_prints_a_future_event_after_a_lost_stream() {
     let event = json!({"event": "FutureEvent", "eventId": 2, "tenantId": ID, "createdAt": 1, "extra": true});
-    let stdout = http(
-        &["events", "wait", "--timeout-seconds", "2"],
-        &[("GET /v1/events HTTP/1.1", &json!({"events": [event], "lastEventId": 2}))],
+    let stdout = streamed(
+        &["events", "wait", "--timeout-seconds", "5"],
+        vec![
+            Step::Answer(
+                "GET /v1/events HTTP/1.1".to_string(),
+                json!({"events": [], "lastEventId": 1}),
+            ),
+            Step::Open("/v1/events?afterEventId=1".to_string()),
+            Step::Send(Message::Close(None)),
+            Step::Open("/v1/events?afterEventId=1".to_string()),
+            Step::Send(Message::text(event.to_string())),
+        ],
         0,
         true,
         "",
@@ -444,33 +499,96 @@ async fn events_wait_prints_a_future_event() {
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), event);
 }
 
-async fn websocket(connections: Vec<(&'static str, Vec<Message>)>) -> String {
-    use futures_util::SinkExt;
+#[tokio::test]
+async fn events_wait_prints_an_event_that_already_happened_without_a_stream() {
+    let event = json!({"event": "HostOffline", "eventId": 2, "tenantId": ID, "hostId": ID, "createdAt": 1});
+    let stdout = http(
+        &["events", "wait", "--after-event-id", "1", "--timeout-seconds", "0"],
+        &[(
+            "GET /v1/events?afterEventId=1 HTTP/1.1",
+            &json!({"events": [event], "lastEventId": 2}),
+        )],
+        0,
+        false,
+        "",
+    )
+    .await;
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), event);
+}
+
+#[tokio::test]
+async fn events_wait_stops_at_its_timeout_while_the_stream_stays_silent() {
+    let other = json!({"event": "TurnStarted", "eventId": 2, "tenantId": ID, "createdAt": 1,
+                       "turnId": OTHER_ID, "sessionId": ID});
+    let stdout = streamed(
+        &["events", "wait", "--turn-id", ID, "--timeout-seconds", "1"],
+        vec![
+            Step::Answer(
+                "GET /v1/events HTTP/1.1".to_string(),
+                json!({"events": [], "lastEventId": 1}),
+            ),
+            Step::Open("/v1/events?afterEventId=1".to_string()),
+            Step::Send(Message::text(other.to_string())),
+        ],
+        1,
+        false,
+        "tumpel: No matching event happened within 1 seconds. Run the command again to keep waiting.\n",
+    )
+    .await;
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+enum Step {
+    Answer(String, Value),
+    Open(String),
+    Receive(Value),
+    Send(Message),
+}
+
+async fn streamed(args: &[&str], steps: Vec<Step>, code: i32, warns: bool, lines: &str) -> String {
+    use futures_util::{SinkExt, StreamExt};
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
-        for (uri, frames) in connections {
-            let (stream, _) = listener.accept().await.unwrap();
-            #[expect(
-                clippy::result_large_err,
-                reason = "the WebSocket handshake callback fixes the error type"
-            )]
-            let mut websocket = tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-                assert_eq!(request.uri(), uri);
-                Ok(response)
-            })
-            .await
-            .unwrap();
-            for frame in frames {
-                websocket.send(frame).await.unwrap();
+        let mut websocket = None;
+        for step in steps {
+            match step {
+                Step::Answer(request, body) => {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    assert_eq!(support::answer(&mut stream, &ok(&body)).await, request);
+                }
+                Step::Open(uri) => {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    #[expect(
+                        clippy::result_large_err,
+                        reason = "the WebSocket handshake callback fixes the error type"
+                    )]
+                    let accepted =
+                        tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+                            assert_eq!(request.uri(), uri.as_str());
+                            Ok(response)
+                        })
+                        .await
+                        .unwrap();
+                    websocket = Some(accepted);
+                }
+                Step::Receive(expected) => {
+                    let received = websocket.as_mut().unwrap().next().await.unwrap().unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(received.to_text().unwrap()).unwrap(),
+                        expected
+                    );
+                }
+                Step::Send(frame) => websocket.as_mut().unwrap().send(frame).await.unwrap(),
             }
         }
+        (listener, websocket)
     });
     let directory = tempfile::tempdir().unwrap();
-    let stdout = cli(&endpoint, directory.path(), &["events", "follow"], 3, true, "").await;
+    let stdout = cli(&endpoint, directory.path(), args, code, warns, lines).await;
     served.await.unwrap();
     stdout
 }
@@ -479,16 +597,20 @@ async fn websocket(connections: Vec<(&'static str, Vec<Message>)>) -> String {
 async fn events_follow_resumes_from_the_cursor_after_server_close() {
     let known = json!({"event": "HostOffline", "eventId": 1, "tenantId": ID, "hostId": ID, "createdAt": 1});
     let future = json!({"event": "FutureEvent", "eventId": 2, "tenantId": ID, "createdAt": 1, "extra": true});
-    let stdout = websocket(vec![
-        (
-            "/v1/events",
-            vec![Message::text(known.to_string()), Message::Close(None)],
-        ),
-        (
-            "/v1/events?afterEventId=1",
-            vec![Message::text(future.to_string()), Message::text("{")],
-        ),
-    ])
+    let stdout = streamed(
+        &["events", "follow"],
+        vec![
+            Step::Open("/v1/events".to_string()),
+            Step::Send(Message::text(known.to_string())),
+            Step::Send(Message::Close(None)),
+            Step::Open("/v1/events?afterEventId=1".to_string()),
+            Step::Send(Message::text(future.to_string())),
+            Step::Send(Message::text("{")),
+        ],
+        3,
+        true,
+        "",
+    )
     .await;
     assert_eq!(stdout, format!("{known}\n{future}\n"));
 }
@@ -497,14 +619,18 @@ async fn events_follow_resumes_from_the_cursor_after_server_close() {
 async fn events_follow_prints_a_changed_shape_and_continues_until_malformed_json() {
     let changed = json!({"event": "HostOffline", "eventId": 1, "tenantId": ID, "hostId": {"id": ID}, "createdAt": 1});
     let known = json!({"event": "HostOffline", "eventId": 2, "tenantId": ID, "hostId": ID, "createdAt": 1});
-    let stdout = websocket(vec![(
-        "/v1/events",
+    let stdout = streamed(
+        &["events", "follow"],
         vec![
-            Message::text(changed.to_string()),
-            Message::text(known.to_string()),
-            Message::text("{"),
+            Step::Open("/v1/events".to_string()),
+            Step::Send(Message::text(changed.to_string())),
+            Step::Send(Message::text(known.to_string())),
+            Step::Send(Message::text("{")),
         ],
-    )])
+        3,
+        true,
+        "",
+    )
     .await;
     assert_eq!(stdout, format!("{changed}\n{known}\n"));
 }

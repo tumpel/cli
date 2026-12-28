@@ -6,8 +6,9 @@ use crate::api::types::{
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
-    answered, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs, SnapshotCommand,
-    TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
+    answered, events, print_json, problem_text, response, shown, signed_in, signed_in_within, SessionCommand,
+    SessionStartArgs, SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
+    SLOW_REQUEST_LIMIT,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
@@ -15,10 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::str::FromStr;
-use std::time::Duration;
 
-const FIRST_BACKOFF: Duration = Duration::from_millis(250);
-const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const PAGE_LINES: NonZeroU32 = NonZeroU32::new(1000).expect("1000 is not zero");
 const PAGE_SESSIONS: NonZeroU32 = NonZeroU32::new(50).expect("50 is not zero");
 const BULK_SESSION_LIMIT: usize = 50;
@@ -169,7 +167,8 @@ async fn set_smart_subscriptions(client: &Client, endpoint: &str, session_id: &s
     })?)
 }
 
-async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
+async fn bulk_edit(endpoint: &str, file: &Path) -> Result<()> {
+    let (_, client) = signed_in_within(SLOW_REQUEST_LIMIT)?;
     let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
     let result = answered(client.sessions_bulk_edit(&body).await, || {
         format!("{endpoint}/v1/sessions/bulk-edit")
@@ -263,7 +262,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             box_memory_mib,
         } => patch(&client, &endpoint, &session_id, box_memory_mib).await,
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
-        SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
+        SessionCommand::BulkEdit { file } => bulk_edit(&endpoint, &file).await,
         SessionCommand::PatchTags {
             session_id,
             add,
@@ -289,7 +288,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         SessionCommand::Handovers { session_id } => handovers(&client, &endpoint, &session_id).await,
         SessionCommand::Transcript { session_id, read } => {
             let session = resolve_session(&client, &endpoint, "sessionId", &session_id).await?;
-            print_transcript(&client, &endpoint, session, None, read).await
+            print_transcript(&client, &endpoint, &credentials.token, session, None, read).await
         }
         SessionCommand::List {
             state,
@@ -676,6 +675,7 @@ async fn archive(
     let mut archived = HashMap::new();
     let mut refused = Vec::new();
     let mut unrecognised = false;
+    let (_, client) = signed_in_within(SLOW_REQUEST_LIMIT)?;
     let completed: Result<()> = async {
         for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
             let body = BulkSessionEdit {
@@ -757,7 +757,7 @@ pub async fn transcript(command: TranscriptCommand) -> Result<()> {
         Turn::UnknownTurn(read) => read.session_id,
         Turn::Unrecognised(_) => return Err(crate::unrecognised_response(&endpoint).into()),
     };
-    print_transcript(&client, &endpoint, session, Some(turn), read).await
+    print_transcript(&client, &endpoint, &credentials.token, session, Some(turn), read).await
 }
 
 fn headed_lines(
@@ -779,12 +779,13 @@ fn headed_lines(
 async fn print_transcript(
     client: &Client,
     endpoint: &str,
+    token: &str,
     session: EntityId,
     turn: Option<EntityId>,
     read: TranscriptArgs,
 ) -> Result<()> {
     let mut cursor = read.after.into();
-    let mut backoff = FIRST_BACKOFF;
+    let mut stream = None;
     let mut remaining = read.limit;
     let mut headed: Option<EntityId> = None;
     loop {
@@ -862,14 +863,19 @@ async fn print_transcript(
             return Ok(());
         }
         if advanced {
-            backoff = FIRST_BACKOFF;
             continue;
         }
         if !read.follow {
             return Ok(());
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        let Some(open) = &mut stream else {
+            stream = Some(events::follow_transcript(endpoint, token, &session, read.compact).await?);
+            continue;
+        };
+        if events::next_frame(open).await.is_none() {
+            stream = None;
+            tokio::time::sleep(events::RECONNECT_AFTER).await;
+        }
     }
 }
 
