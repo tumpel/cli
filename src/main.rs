@@ -2018,14 +2018,9 @@ async fn login(endpoint: Option<String>, name: Option<String>) -> Result<()> {
     }
 }
 
-const REQUEST_LIMIT: Duration = Duration::from_secs(15);
-const SLOW_REQUEST_LIMIT: Duration = Duration::from_secs(45);
+const REQUEST_LIMIT: Duration = Duration::from_secs(45);
 
 fn signed_in() -> Result<(CliCredentials, Client)> {
-    signed_in_within(REQUEST_LIMIT)
-}
-
-fn signed_in_within(limit: Duration) -> Result<(CliCredentials, Client)> {
     let credentials = config::load_credentials()?;
     let mut headers = reqwest::header::HeaderMap::new();
     let mut authorization = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", *credentials.token))
@@ -2034,7 +2029,7 @@ fn signed_in_within(limit: Duration) -> Result<(CliCredentials, Client)> {
     headers.insert(reqwest::header::AUTHORIZATION, authorization);
     let http = reqwest::Client::builder()
         .default_headers(headers)
-        .timeout(limit)
+        .timeout(REQUEST_LIMIT)
         .build()
         .context("building the HTTP client")?;
     let client = Client::new_with_client(&credentials.endpoint, http);

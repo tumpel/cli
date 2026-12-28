@@ -241,7 +241,7 @@ async fn session_archive_looks_up_each_name_once_before_archiving_by_session_id(
 }
 
 #[tokio::test]
-async fn session_transcript_follow_reads_again_once_the_stream_is_open_and_at_each_frame() {
+async fn session_transcript_follow_reads_again_once_the_stream_is_open_and_at_each_new_batch() {
     let page = |cursor: i64, text: Option<&str>, finished: bool| {
         let lines: Vec<Value> = text
             .into_iter()
@@ -283,6 +283,11 @@ async fn session_transcript_follow_reads_again_once_the_stream_is_open_and_at_ea
             )),
             read(2, page(3, Some("on the stream"), false)),
             read(3, page(3, None, false)),
+            Step::Send(Message::text(
+                json!({"event": "TranscriptAppended", "sessionId": OTHER_ID, "turnId": ID, "after": 2,
+                       "page": page(3, Some("on the stream"), false)})
+                .to_string(),
+            )),
             Step::Send(Message::Close(None)),
             read(3, page(4, Some("while the stream was lost"), false)),
             read(4, page(4, None, false)),

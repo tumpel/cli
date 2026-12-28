@@ -6,9 +6,8 @@ use crate::api::types::{
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
-    answered, events, print_json, problem_text, response, shown, signed_in, signed_in_within, SessionCommand,
-    SessionStartArgs, SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
-    SLOW_REQUEST_LIMIT,
+    answered, events, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs,
+    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
@@ -167,8 +166,7 @@ async fn set_smart_subscriptions(client: &Client, endpoint: &str, session_id: &s
     })?)
 }
 
-async fn bulk_edit(endpoint: &str, file: &Path) -> Result<()> {
-    let (_, client) = signed_in_within(SLOW_REQUEST_LIMIT)?;
+async fn bulk_edit(client: &Client, endpoint: &str, file: &Path) -> Result<()> {
     let body: BulkSessionEdit = crate::resources::read_json(file, "BulkSessionEdit")?;
     let result = answered(client.sessions_bulk_edit(&body).await, || {
         format!("{endpoint}/v1/sessions/bulk-edit")
@@ -262,7 +260,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
             box_memory_mib,
         } => patch(&client, &endpoint, &session_id, box_memory_mib).await,
         SessionCommand::SetTags { session_id, tags } => set_tags(&client, &endpoint, &session_id, &tags).await,
-        SessionCommand::BulkEdit { file } => bulk_edit(&endpoint, &file).await,
+        SessionCommand::BulkEdit { file } => bulk_edit(&client, &endpoint, &file).await,
         SessionCommand::PatchTags {
             session_id,
             add,
@@ -675,7 +673,6 @@ async fn archive(
     let mut archived = HashMap::new();
     let mut refused = Vec::new();
     let mut unrecognised = false;
-    let (_, client) = signed_in_within(SLOW_REQUEST_LIMIT)?;
     let completed: Result<()> = async {
         for chunk in distinct.chunks(BULK_SESSION_LIMIT) {
             let body = BulkSessionEdit {
@@ -872,7 +869,7 @@ async fn print_transcript(
             stream = Some(events::follow_transcript(endpoint, token, &session, read.compact).await?);
             continue;
         };
-        if events::next_frame(open).await.is_none() {
+        if !events::transcript_changed(open, cursor.0).await {
             stream = None;
             tokio::time::sleep(events::RECONNECT_AFTER).await;
         }

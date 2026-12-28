@@ -1,5 +1,6 @@
 use crate::api::types::{
     EntityId, EventFrame, Sequence, TenantEventType, TranscriptFollow, TranscriptFollowPair, TranscriptFollowType,
+    TranscriptPage,
 };
 use crate::api::{types::TenantEvent, Client, ContainsUnrecognised};
 use crate::sessions::resolve_session;
@@ -172,7 +173,7 @@ async fn opened(opening: impl Future<Output = Result<EventSocket>>) -> Result<Ev
     }
 }
 
-pub(crate) async fn next_frame(socket: &mut EventSocket) -> Option<Utf8Bytes> {
+async fn next_frame(socket: &mut EventSocket) -> Option<Utf8Bytes> {
     while let Some(message) = socket.next().await {
         match message {
             Ok(Message::Text(text)) => return Some(text),
@@ -215,6 +216,26 @@ pub(crate) async fn follow_transcript(
         bail!("The Tumpel service closed the event stream before it followed the transcript. Run the command again.")
     })
     .await
+}
+
+fn already_read(text: &str, cursor: i64) -> bool {
+    let Ok(EventFrame::TranscriptAppended(appended)) = serde_json::from_str(text) else {
+        return false;
+    };
+    match appended.page {
+        TranscriptPage::RawTranscriptPage(page) => page.cursor.0 <= cursor,
+        TranscriptPage::CompactTranscriptPage(page) => page.cursor.0 <= cursor,
+        TranscriptPage::Unrecognised(_) => false,
+    }
+}
+
+pub(crate) async fn transcript_changed(socket: &mut EventSocket, cursor: i64) -> bool {
+    while let Some(text) = next_frame(socket).await {
+        if !already_read(&text, cursor) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn stream(
