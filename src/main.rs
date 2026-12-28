@@ -1472,7 +1472,7 @@ enum TranscriptCommand {
 
 #[derive(Args)]
 struct TranscriptArgs {
-    /// Keep reading until the transcript reads finished, polling with backoff.
+    /// Keep printing new lines as they arrive, until the transcript reads finished.
     #[arg(long)]
     follow: bool,
     /// Start after this lineSeq, the cursor of an earlier read.
@@ -1920,6 +1920,7 @@ async fn approve_with_service_token(endpoint: &str, proof: &CliProofCredentials,
     );
     let http = reqwest::Client::builder()
         .default_headers(headers)
+        .timeout(REQUEST_LIMIT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .context("building the HTTP client")?;
@@ -2017,6 +2018,8 @@ async fn login(endpoint: Option<String>, name: Option<String>) -> Result<()> {
     }
 }
 
+const REQUEST_LIMIT: Duration = Duration::from_secs(45);
+
 fn signed_in() -> Result<(CliCredentials, Client)> {
     let credentials = config::load_credentials()?;
     let mut headers = reqwest::header::HeaderMap::new();
@@ -2026,6 +2029,7 @@ fn signed_in() -> Result<(CliCredentials, Client)> {
     headers.insert(reqwest::header::AUTHORIZATION, authorization);
     let http = reqwest::Client::builder()
         .default_headers(headers)
+        .timeout(REQUEST_LIMIT)
         .build()
         .context("building the HTTP client")?;
     let client = Client::new_with_client(&credentials.endpoint, http);

@@ -1,16 +1,25 @@
-use crate::api::types::{EntityId, Sequence, TenantEventType};
+use crate::api::types::{
+    EntityId, EventFrame, Sequence, TenantEventType, TranscriptFollow, TranscriptFollowPair, TranscriptFollowType,
+    TranscriptPage,
+};
 use crate::api::{types::TenantEvent, Client, ContainsUnrecognised};
 use crate::sessions::resolve_session;
 use crate::{print_json, shown, signed_in, EventsCommand};
 use anyhow::{bail, Context, Result};
-use futures_util::StreamExt;
-use std::time::{Duration, Instant};
+use futures_util::{SinkExt, StreamExt};
+use std::future::Future;
+use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message, Utf8Bytes};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-const RECONNECT_AFTER: Duration = Duration::from_secs(1);
+const OPEN_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const RECONNECT_AFTER: Duration = Duration::from_secs(1);
+
+type EventSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub async fn events(command: EventsCommand) -> Result<()> {
     match command {
@@ -69,34 +78,45 @@ async fn wait(
     let session = server_session(&session_id);
     let types = (!event.is_empty()).then_some(event);
     let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    let mut cursor = after_event_id;
-    loop {
-        let after = cursor.map(Sequence);
-        let page = shown(
-            client
-                .events_list(after.as_ref(), types.as_ref(), session, None, None)
-                .await,
-            || format!("{endpoint}/v1/events"),
-        )?;
-        let events = page
-            .get("events")
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(found) = events
-            .iter()
-            .find(|event| names_session(event, &session_id) && names_turn(event, turn_id.as_deref()))
-        {
-            return print_json(found);
+    let after = after_event_id.map(Sequence);
+    let page = shown(
+        client
+            .events_list(after.as_ref(), types.as_ref(), session, None, None)
+            .await,
+        || format!("{endpoint}/v1/events"),
+    )?;
+    let happened = page
+        .get("events")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|event| names_session(event, &session_id) && names_turn(event, turn_id.as_deref()));
+    if let Some(found) = happened {
+        return print_json(found);
+    }
+    let cursor = page
+        .get("lastEventId")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or_else(|| crate::unrecognised_response(&endpoint))?;
+    let first_match = stream(
+        &endpoint,
+        &credentials.token,
+        Some(cursor),
+        types.as_deref().unwrap_or_default(),
+        &session_id,
+        |_, event| {
+            let matches = names_turn(event, turn_id.as_deref());
+            if matches {
+                print_json(event)?;
+            }
+            Ok(matches)
+        },
+    );
+    match tokio::time::timeout_at(deadline, first_match).await {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            bail!("No matching event happened within {timeout_seconds} seconds. Run the command again to keep waiting.")
         }
-        cursor = page.get("lastEventId").and_then(serde_json::Value::as_i64);
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            bail!(
-                "No matching event happened within {timeout_seconds} seconds. Run the command again to keep waiting."
-            );
-        }
-        tokio::time::sleep(POLL_INTERVAL.min(left)).await;
     }
 }
 
@@ -126,47 +146,142 @@ fn follow_url(
     Ok(url.into())
 }
 
-async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_id: Vec<String>) -> Result<()> {
-    let (credentials, client) = signed_in()?;
-    let session_id = resolved_sessions(&client, &credentials.endpoint, session_id).await?;
-    let session = server_session(&session_id);
-    let mut cursor = after_event_id;
+async fn connect(url: String, token: &str) -> Result<EventSocket> {
+    let mut request = url.into_client_request()?;
+    let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
+        .context("the stored token is not a valid header value; run tumpel login")?;
+    authorization.set_sensitive(true);
+    request.headers_mut().insert("authorization", authorization);
+    match Box::pin(tokio_tungstenite::connect_async(request)).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(WsError::Http(response)) => bail!(
+            "The Tumpel service refused to stream events with status {}: {}",
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())
+        ),
+        Err(error) => Err(error).context("connecting to the event stream"),
+    }
+}
+
+async fn opened(opening: impl Future<Output = Result<EventSocket>>) -> Result<EventSocket> {
+    match tokio::time::timeout(OPEN_LIMIT, opening).await {
+        Ok(outcome) => outcome,
+        Err(_) => bail!(
+            "The Tumpel service did not open the event stream within {} seconds. Run the command again.",
+            OPEN_LIMIT.as_secs()
+        ),
+    }
+}
+
+async fn next_frame(socket: &mut EventSocket) -> Option<Utf8Bytes> {
+    while let Some(message) = socket.next().await {
+        match message {
+            Ok(Message::Text(text)) => return Some(text),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+    None
+}
+
+pub(crate) async fn follow_transcript(
+    endpoint: &str,
+    token: &str,
+    session: &EntityId,
+    compact: bool,
+) -> Result<EventSocket> {
+    let url = format!(
+        "{}&transcripts=true",
+        follow_url(endpoint, None, &[], Some(session.as_str()))?
+    );
+    let follow = serde_json::to_string(&TranscriptFollow {
+        sessions: vec![TranscriptFollowPair {
+            compact,
+            session_id: session.clone(),
+        }]
+        .into(),
+        type_: TranscriptFollowType::TranscriptFollow,
+    })?;
+    opened(async {
+        let mut socket = connect(url, token).await?;
+        socket
+            .send(Message::text(follow))
+            .await
+            .context("following the transcript on the event stream")?;
+        while let Some(text) = next_frame(&mut socket).await {
+            if let Ok(EventFrame::TranscriptFollowing(_)) = serde_json::from_str(&text) {
+                return Ok(socket);
+            }
+        }
+        bail!("The Tumpel service closed the event stream before it followed the transcript. Run the command again.")
+    })
+    .await
+}
+
+fn already_read(text: &str, cursor: i64) -> bool {
+    let Ok(EventFrame::TranscriptAppended(appended)) = serde_json::from_str(text) else {
+        return false;
+    };
+    match appended.page {
+        TranscriptPage::RawTranscriptPage(page) => page.cursor.0 <= cursor,
+        TranscriptPage::CompactTranscriptPage(page) => page.cursor.0 <= cursor,
+        TranscriptPage::Unrecognised(_) => false,
+    }
+}
+
+pub(crate) async fn transcript_changed(socket: &mut EventSocket, cursor: i64) -> bool {
+    while let Some(text) = next_frame(socket).await {
+        if !already_read(&text, cursor) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn stream(
+    endpoint: &str,
+    token: &str,
+    mut cursor: Option<i64>,
+    event: &[TenantEventType],
+    session_ids: &[EntityId],
+    mut is_last: impl FnMut(&str, &serde_json::Value) -> Result<bool>,
+) -> Result<()> {
+    let session = server_session(session_ids).map(EntityId::as_str);
     loop {
-        let mut request =
-            follow_url(&credentials.endpoint, cursor, event, session.map(EntityId::as_str))?.into_client_request()?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", *credentials.token))
-            .context("the stored token is not a valid header value; run tumpel login")?;
-        authorization.set_sensitive(true);
-        request.headers_mut().insert("authorization", authorization);
-        let (mut socket, _) = match tokio_tungstenite::connect_async(request).await {
-            Ok(connected) => connected,
-            Err(WsError::Http(response)) => bail!(
-                "The Tumpel service refused to stream events with status {}: {}",
-                response.status().as_u16(),
-                String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())
-            ),
-            Err(error) => return Err(error).context("connecting to the event stream"),
-        };
-        while let Some(message) = socket.next().await {
-            let text = match message {
-                Ok(Message::Text(text)) => text,
-                Ok(Message::Close(_)) | Err(_) => break,
-                Ok(_) => continue,
-            };
+        let mut socket = opened(connect(follow_url(endpoint, cursor, event, session)?, token)).await?;
+        while let Some(text) = next_frame(&mut socket).await {
             let event: serde_json::Value =
-                serde_json::from_str(&text).map_err(|_| crate::unrecognised_response(&credentials.endpoint))?;
+                serde_json::from_str(&text).map_err(|_| crate::unrecognised_response(endpoint))?;
             if serde_json::from_value::<TenantEvent>(event.clone())
                 .map_or(true, |decoded| decoded.contains_unrecognised())
             {
-                crate::update_message(&crate::unrecognised_response(&credentials.endpoint));
+                crate::update_message(&crate::unrecognised_response(endpoint));
             }
             cursor = event.get("eventId").and_then(serde_json::Value::as_i64).or(cursor);
-            if names_session(&event, &session_id) {
-                println!("{text}");
+            if names_session(&event, session_ids) && is_last(&text, &event)? {
+                return Ok(());
             }
         }
         tokio::time::sleep(RECONNECT_AFTER).await;
     }
+}
+
+async fn follow(after_event_id: Option<i64>, event: &[TenantEventType], session_id: Vec<String>) -> Result<()> {
+    let (credentials, client) = signed_in()?;
+    let endpoint = credentials.endpoint;
+    let session_id = resolved_sessions(&client, &endpoint, session_id).await?;
+    stream(
+        &endpoint,
+        &credentials.token,
+        after_event_id,
+        event,
+        &session_id,
+        |text, _| {
+            println!("{text}");
+            Ok(false)
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

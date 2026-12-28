@@ -6,8 +6,8 @@ use crate::api::types::{
 };
 use crate::api::{Client, ClientInfo, ContainsUnrecognised, Error, ResponseValue};
 use crate::{
-    answered, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs, SnapshotCommand,
-    TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
+    answered, events, print_json, problem_text, response, shown, signed_in, SessionCommand, SessionStartArgs,
+    SnapshotCommand, TranscriptArgs, TranscriptCommand, TurnCommand, UsageError, VibeCommand,
 };
 use anyhow::{bail, Result};
 use chrono::{DateTime, FixedOffset};
@@ -15,10 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::str::FromStr;
-use std::time::Duration;
 
-const FIRST_BACKOFF: Duration = Duration::from_millis(250);
-const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const PAGE_LINES: NonZeroU32 = NonZeroU32::new(1000).expect("1000 is not zero");
 const PAGE_SESSIONS: NonZeroU32 = NonZeroU32::new(50).expect("50 is not zero");
 const BULK_SESSION_LIMIT: usize = 50;
@@ -289,7 +286,7 @@ pub async fn session(command: SessionCommand) -> Result<()> {
         SessionCommand::Handovers { session_id } => handovers(&client, &endpoint, &session_id).await,
         SessionCommand::Transcript { session_id, read } => {
             let session = resolve_session(&client, &endpoint, "sessionId", &session_id).await?;
-            print_transcript(&client, &endpoint, session, None, read).await
+            print_transcript(&client, &endpoint, &credentials.token, session, None, read).await
         }
         SessionCommand::List {
             state,
@@ -757,7 +754,7 @@ pub async fn transcript(command: TranscriptCommand) -> Result<()> {
         Turn::UnknownTurn(read) => read.session_id,
         Turn::Unrecognised(_) => return Err(crate::unrecognised_response(&endpoint).into()),
     };
-    print_transcript(&client, &endpoint, session, Some(turn), read).await
+    print_transcript(&client, &endpoint, &credentials.token, session, Some(turn), read).await
 }
 
 fn headed_lines(
@@ -779,12 +776,13 @@ fn headed_lines(
 async fn print_transcript(
     client: &Client,
     endpoint: &str,
+    token: &str,
     session: EntityId,
     turn: Option<EntityId>,
     read: TranscriptArgs,
 ) -> Result<()> {
     let mut cursor = read.after.into();
-    let mut backoff = FIRST_BACKOFF;
+    let mut stream = None;
     let mut remaining = read.limit;
     let mut headed: Option<EntityId> = None;
     loop {
@@ -862,14 +860,19 @@ async fn print_transcript(
             return Ok(());
         }
         if advanced {
-            backoff = FIRST_BACKOFF;
             continue;
         }
         if !read.follow {
             return Ok(());
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        let Some(open) = &mut stream else {
+            stream = Some(events::follow_transcript(endpoint, token, &session, read.compact).await?);
+            continue;
+        };
+        if !events::transcript_changed(open, cursor.0).await {
+            stream = None;
+            tokio::time::sleep(events::RECONNECT_AFTER).await;
+        }
     }
 }
 
