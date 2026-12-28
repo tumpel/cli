@@ -151,7 +151,7 @@ async fn connect(url: String, token: &str) -> Result<EventSocket> {
         .context("the stored token is not a valid header value; run tumpel login")?;
     authorization.set_sensitive(true);
     request.headers_mut().insert("authorization", authorization);
-    match tokio_tungstenite::connect_async(request).await {
+    match Box::pin(tokio_tungstenite::connect_async(request)).await {
         Ok((socket, _)) => Ok(socket),
         Err(WsError::Http(response)) => bail!(
             "The Tumpel service refused to stream events with status {}: {}",
